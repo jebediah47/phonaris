@@ -1,0 +1,167 @@
+use gpui::ParentElement;
+use gpui::{App, Div, FontWeight, Img, Styled, div, rgb};
+use std::{borrow::Cow, env, fs, path::PathBuf};
+
+macro_rules! artwork {
+    ($($part:expr),+) => {{
+        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+            std::sync::LazyLock::new(|| {
+                let data = include_bytes!(concat!("../assets/", $($part,)+ ".svg"));
+                std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, data.to_vec()))
+            });
+        gpui::img(IMAGE.clone())
+    }}
+}
+
+pub fn load_fonts(cx: &App) {
+    macro_rules! fonts {
+        ($($name:literal),+) => {vec![$(Cow::Borrowed(&include_bytes!(concat!("../assets/fonts/", $name, ".ttf"))[..])),+]};
+    }
+    if let Err(error) = cx.text_system().add_fonts(fonts!(
+        "manrope",
+        "saira",
+        "fraunces",
+        "archivo",
+        "archivonarrow",
+        "barlowcondensed",
+        "michroma",
+        "mplus1code"
+    )) {
+        eprintln!("Could not load Phonaris fonts: {error}");
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Theme {
+    #[default]
+    Contemporary,
+    Vintage,
+    Millennium,
+}
+use Theme::*;
+
+pub struct Style {
+    pub surface: u32,
+    pub text: u32,
+    pub active: u32,
+    pub secondary: u32,
+    pub body: &'static str,
+    pub controls: &'static str,
+}
+
+impl Theme {
+    pub const ALL: [Self; 3] = [Contemporary, Vintage, Millennium];
+    pub fn name(self) -> &'static str {
+        match self {
+            Contemporary => "Contemporary",
+            Vintage => "Vintage",
+            Millennium => "Millennium",
+        }
+    }
+    pub fn style(self) -> Style {
+        match self {
+            Contemporary => Style {
+                surface: 0x151918,
+                text: 0xf5f7f5,
+                active: 0x96d9bd,
+                secondary: 0xb7c0bd,
+                body: "Manrope",
+                controls: "Manrope",
+            },
+            Vintage => Style {
+                surface: 0xefe9dc,
+                text: 0x241f19,
+                active: 0xae300f,
+                secondary: 0x403931,
+                body: "Archivo",
+                controls: "Archivo Narrow",
+            },
+            Millennium => Style {
+                surface: 0x0b141b,
+                text: 0xe1f2fe,
+                active: 0xa4dbf9,
+                secondary: 0xb5cbd8,
+                body: "Michroma",
+                controls: "Michroma",
+            },
+        }
+    }
+    pub fn label(self, label: &str) -> Div {
+        div()
+            .font_family(self.style().controls)
+            .font_weight(if self == Millennium {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::SEMIBOLD
+            })
+            .text_size(gpui::px(match self {
+                Contemporary => 14.,
+                Vintage => 13.,
+                Millennium => 12.,
+            }))
+            .line_height(gpui::px(20.))
+            .child(if self == Contemporary {
+                label.to_owned()
+            } else {
+                label.to_uppercase()
+            })
+    }
+    pub fn base(self) -> Div {
+        let s = self.style();
+        div()
+            .bg(rgb(s.surface))
+            .text_color(rgb(s.text))
+            .font_family(s.body)
+    }
+
+    fn path() -> Option<PathBuf> {
+        if let Some(dir) = env::var_os("PHONARIS_DEMO") {
+            return Some(PathBuf::from(dir).join("theme"));
+        }
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(".config/phonaris/theme"))
+    }
+    fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.name() == value.trim())
+            .unwrap_or_default()
+    }
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|s| Self::parse(&s))
+            .unwrap_or_default()
+    }
+    pub fn save(self) -> std::io::Result<()> {
+        let path = Self::path().ok_or(std::io::ErrorKind::NotFound)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, self.name())
+    }
+}
+
+macro_rules! themed_art {
+    ($($name:ident),+) => {impl Theme {
+        $(pub fn $name(self)->Img {
+            match self {
+                Contemporary=>artwork!("contemporary-", stringify!($name)),
+                Vintage=>artwork!("vintage-", stringify!($name)),
+                Millennium=>artwork!("millennium-", stringify!($name)),
+            }
+        })+
+    }}
+}
+themed_art!(logo, mark);
+
+#[test]
+fn theme_names_round_trip_and_unknown_values_use_contemporary() {
+    for theme in Theme::ALL {
+        assert_eq!(Theme::parse(theme.name()), theme);
+    }
+    assert_eq!(Theme::parse(""), Theme::Contemporary);
+    assert_eq!(Theme::parse("unknown"), Theme::Contemporary);
+}
