@@ -3,30 +3,26 @@ use gpui::{
 };
 use soloist::{Control, Playback};
 
-#[derive(Default)]
 struct Player {
     playback: Option<Result<Playback, soloist::Error>>,
-    busy: bool,
+    session: Option<soloist::Session>,
 }
 
 impl Player {
     fn request(&mut self, control: Option<Control>, cx: &mut Context<Self>) {
-        if self.busy {
+        let Some(mut session) = self.session.take() else {
             return;
-        }
-        self.busy = true;
+        };
         cx.notify();
         let response = cx.background_spawn(async move {
-            if let Some(control) = control {
-                soloist::send(control).await?;
-            }
-            soloist::now().await
+            let result = session.playback(control).await;
+            (session, result)
         });
         cx.spawn(async move |this, cx| {
-            let playback = response.await;
+            let (session, playback) = response.await;
             this.update(cx, |player, cx| {
                 player.playback = Some(playback);
-                player.busy = false;
+                player.session = Some(session);
                 cx.notify();
             })
             .ok();
@@ -49,8 +45,8 @@ impl Player {
             .text_sm()
             .bg(rgb(if primary { 0xbaf685 } else { 0x303431 }))
             .text_color(rgb(if primary { 0x122510 } else { 0xf2f5f2 }))
-            .when(self.busy, |button| button.opacity(0.55))
-            .when(!self.busy, |button| {
+            .when(self.session.is_none(), |button| button.opacity(0.55))
+            .when(self.session.is_some(), |button| {
                 button
                     .cursor_pointer()
                     .hover(|style| style.opacity(0.8))
@@ -68,6 +64,7 @@ impl Render for Player {
             Some(Ok(state)) => (
                 state.status.as_str(),
                 state
+                    .track
                     .title
                     .clone()
                     .unwrap_or_else(|| "No track selected".into()),
@@ -102,7 +99,15 @@ impl Render for Player {
                             .child(self.button(toggle.0, Some(toggle.1), cx))
                             .child(self.button("Next", Some(Control::Next), cx))
                     })
-                    .child(self.button(if self.busy { "Checking…" } else { "Refresh" }, None, cx)),
+                    .child(self.button(
+                        if self.session.is_none() {
+                            "Checking…"
+                        } else {
+                            "Refresh"
+                        },
+                        None,
+                        cx,
+                    )),
             )
     }
 }
@@ -126,7 +131,10 @@ fn main() {
             |window, cx| {
                 window.set_window_title("Phonaris");
                 cx.new(|cx| {
-                    let mut player = Player::default();
+                    let mut player = Player {
+                        session: Some(soloist::Session::default()),
+                        playback: None,
+                    };
                     player.request(None, cx);
                     player
                 })
