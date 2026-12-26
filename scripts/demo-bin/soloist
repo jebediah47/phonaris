@@ -23,6 +23,7 @@ if [ -f setup ]; then
     esac
 fi
 case "$*" in
+    "ctl status") exit 0 ;;
     "ctl now --json")
         printf '{"status":"%s","volume":65,"position":{"position_ms":%s},"item":{"uri":"spotify:track:%s","decorations":{"identity":{"name":"%s"},"creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],"parent":{"entity":{"decorations":{"identity":{"name":"Soundings"}}}},"playback":{"duration_ms":360000}}}}\n' "$(cat status)" "$(cat position 2>/dev/null || echo 258000)" "$(cat title)" "$(cat title)" ;;
     "ctl queue --json")
