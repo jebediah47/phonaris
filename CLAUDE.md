@@ -21,3 +21,9 @@ and the full change, including any uncommitted work.
 The reviewer must use [ponytail-review](.claude/skills/ponytail-review/SKILL.md)
 and report findings without editing files. The implementer addresses confirmed issues
 and reruns the relevant checks.
+
+## Commits and pull requests
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every
+commit message and pull request title. Use `type: description` or `type(scope): description`,
+for example `fix(soloist): handle missing playback metadata`.
