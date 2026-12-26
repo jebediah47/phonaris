@@ -4,10 +4,11 @@ use crate::{
     theme::{Theme::*, artwork},
 };
 use gpui::{ClickEvent, Div, FontWeight, ObjectFit, StyledImage, relative};
+use soloist::{DurationMs, PositionMs};
 
 impl Player {
     pub fn toggle(state: &Playback) -> Control {
-        if state.status == "playing" {
+        if state.status == PlaybackStatus::Playing {
             Control::Pause
         } else {
             Control::Play
@@ -120,7 +121,12 @@ impl Player {
                             )))
                             .child(
                                 div().flex_1().min_w_0().truncate().mr_4().child(
-                                    track.title.clone().unwrap_or_else(|| "Untitled".into()),
+                                    track
+                                        .title
+                                        .as_ref()
+                                        .map(|name| name.as_str())
+                                        .unwrap_or("Untitled")
+                                        .to_owned(),
                                 ),
                             )
                             .child(
@@ -128,14 +134,21 @@ impl Player {
                                     .w(relative(0.27))
                                     .truncate()
                                     .text_color(rgb(s.secondary))
-                                    .child(track.artist.clone().unwrap_or_default()),
+                                    .child(
+                                        track
+                                            .artist
+                                            .as_ref()
+                                            .map(|name| name.as_str())
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    ),
                             )
                             .child(
                                 div()
                                     .w(px(54.))
                                     .text_right()
                                     .font_family(s.clock)
-                                    .child(time(track.duration_ms)),
+                                    .child(time(track.duration_ms.map(DurationMs::into_inner))),
                             )
                             .when(track.can_play(), |d| {
                                 d.on_click(cx.listener(move |player, _, _, cx| {
@@ -151,16 +164,13 @@ impl Player {
         let width = f32::from(size.width);
         let mini = width < 540. || size.height < px(264.);
         let s = self.theme.style();
-        let elapsed = state.position_ms.map(|pos| {
-            let delta = if state.status == "playing" {
-                self.snapshot_at.elapsed().as_millis() as u64
-            } else {
-                0
-            };
-            pos.saturating_add(delta)
-                .min(state.track.duration_ms.unwrap_or(u64::MAX))
-        });
-        let title = state.track.title.as_deref().unwrap_or("No track selected");
+        let elapsed = state.elapsed_ms().map(PositionMs::into_inner);
+        let title = state
+            .track
+            .title
+            .as_ref()
+            .map(|name| name.as_str())
+            .unwrap_or("No track selected");
         let index = state.index;
         let toggle = Self::toggle(state);
         let root = div().size_full().flex().flex_col().justify_center();
@@ -200,7 +210,7 @@ impl Player {
                                     .child(format!(
                                         "{} / {}",
                                         time(elapsed),
-                                        time(state.track.duration_ms)
+                                        time(state.track.duration_ms.map(DurationMs::into_inner))
                                     )),
                             ),
                     )
@@ -221,7 +231,7 @@ impl Player {
             Contemporary => None,
         };
         let height = if vintage { 197. } else { 187. };
-        let duration = state.track.duration_ms;
+        let duration = state.track.duration_ms.map(DurationMs::into_inner);
         let progress = elapsed.zip(duration).map(|(a, b)| a as f32 / b as f32);
         let inset = if vintage { 56. } else { 28. };
         let scale_width = width - 2. * inset - if digital { 82. } else { 0. };
@@ -234,7 +244,9 @@ impl Player {
                         let ratio =
                             ((f32::from(event.position().x) - inset) / scale_width).clamp(0., 1.);
                         p.request(
-                            Action::Control(Control::Seek((ratio * ms as f32) as u64)),
+                            Action::Control(Control::Seek(PositionMs::new(
+                                (ratio * ms as f32) as u64,
+                            ))),
                             cx,
                         );
                     }))
@@ -287,8 +299,10 @@ impl Player {
                                             state
                                                 .track
                                                 .artist
-                                                .clone()
-                                                .unwrap_or_else(|| state.status.clone()),
+                                                .as_ref()
+                                                .map(|name| name.as_str())
+                                                .unwrap_or(state.status.as_str())
+                                                .to_owned(),
                                         ),
                                     )
                                     .when_some(state.track.album.clone(), |d, a| {

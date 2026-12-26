@@ -2,13 +2,29 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked
+cargo build --locked -p soloist --example demo_receiver
+target=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
 state=$(mktemp -d)
-trap 'rm -f "$state/theme" "$state/position" "$state/status" "$state/title" "$state/setup" "$state/key" "$state/pid" "$state/pair" && rmdir "$state"' EXIT
+export PHONARIS_DEMO="$state" PHONARIS_DEMO_RECEIVER="$target/examples/demo_receiver"
+cleanup() {
+    if [ -n "${receiver:-}" ]; then
+        kill "$receiver" 2>/dev/null || true
+        wait "$receiver" 2>/dev/null || true
+    fi
+    rm -f "$state/theme" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
+    rmdir "$state"
+}
+trap cleanup EXIT
 if [ "${1:-}" = --setup ]; then
     touch "$state/setup"
 elif [ "${1:-}" = --returning ]; then
     touch "$state/setup" "$state/key"
+else
+    "$PHONARIS_DEMO_RECEIVER" &
+    receiver=$!
+    while [ ! -f "$state/pid" ]; do
+        kill -0 "$receiver" || exit 1
+        sleep 0.05
+    done
 fi
-echo playing > "$state/status"
-echo Orbit > "$state/title"
-PHONARIS_DEMO="$state" PATH="$PWD/scripts/demo-bin:$PATH" "${CARGO_TARGET_DIR:-target}/debug/phonaris"
+PATH="$PWD/scripts/demo-bin:$PATH" "$target/phonaris"

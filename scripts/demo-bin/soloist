@@ -1,45 +1,15 @@
 #!/bin/sh
 set -eu
 cd "${PHONARIS_DEMO:?Run scripts/demo}"
-if [ -f setup ]; then
-    case "$*" in
-        setup-api-key)
-            IFS= read -r key
-            [ -n "$key" ] || exit 1
-            touch key
-            exit 0 ;;
-        "--device-name Phonaris --ws 127.0.0.1:0")
-            [ -f key ] || exit 1
-            touch pair
-            echo $$ > pid
-            exec sleep 3600 ;;
-        ctl*)
-            [ -f pid ] && kill -0 "$(cat pid)" 2>/dev/null || exit 2
-            [ "$*" != "ctl status" ] || exit 0
-            if [ -f pair ]; then
-                rm pair
-                exit 3
-            fi ;;
-    esac
-fi
 case "$*" in
-    "ctl status") exit 0 ;;
-    "ctl now --json")
-        printf '{"status":"%s","volume":65,"position":{"position_ms":%s},"item":{"uri":"spotify:track:%s","decorations":{"identity":{"name":"%s"},"creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],"parent":{"entity":{"decorations":{"identity":{"name":"Soundings"}}}},"playback":{"duration_ms":360000}}}}\n' "$(cat status)" "$(cat position 2>/dev/null || echo 258000)" "$(cat title)" "$(cat title)" ;;
-    "ctl queue --json")
-        if [ "$(cat title)" = Orbit ]; then
-            side=upcoming
-            other=Daybreak
-        else
-            side=previous
-            other=Orbit
-        fi
-        printf '{"%s":[{"item":{"uri":"spotify:track:%s","decorations":{"identity":{"name":"%s"},"creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],"playback":{"duration_ms":360000}}}}]}\n' "$side" "$other" "$other" ;;
-    "ctl seek "*) echo "$3" > position ;;
-    "ctl play spotify:track:"*) echo "${3##*:}" > title; echo playing > status; echo 0 > position ;;
-    "ctl play") echo playing > status ;;
-    "ctl pause") echo paused > status ;;
-    "ctl next") echo Daybreak > title; echo 0 > position ;;
-    "ctl prev") echo Orbit > title; echo 0 > position ;;
+    setup-api-key)
+        IFS= read -r key
+        [ -n "$key" ] || exit 1
+        touch key ;;
+    "--device-name Phonaris --ws 127.0.0.1:0")
+        [ -f key ] || exit 1
+        exec "$PHONARIS_DEMO_RECEIVER" ;;
+    "ctl status")
+        [ -f pid ] && kill -0 "$(cat pid)" 2>/dev/null || exit 2 ;;
     *) exit 1 ;;
 esac

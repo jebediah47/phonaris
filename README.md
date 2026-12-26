@@ -11,7 +11,7 @@ The workspace selects stable Rust with Clippy and rustfmt.
 - On macOS, install the Command Line Tools with `xcode-select --install`. GPUI compiles Metal shaders at runtime.
 - On Ubuntu 24.04, run `./scripts/linux-deps` to install build dependencies. Running the app also needs a desktop session and a Vulkan-capable driver.
 
-Run `./scripts/demo` to build and open the app with two synthetic tracks. Try Next, Previous and Play/Pause. The script puts a fake CLI on the app's PATH for this run only.
+Run `./scripts/demo` to build and open the app with two synthetic tracks. Try Next, Previous and Play/Pause. The script runs a synthetic loopback WebSocket receiver and puts a fake CLI on the app's PATH for this run only.
 
 Run `./scripts/demo --setup` to try onboarding with the fake CLI. Paste any single dummy word, choose **Save and start**, then wait for the connection check. The demo skips the download and simulates device selection. Never use a real key for the demo. Run `./scripts/demo --returning` to simulate a saved key with a stopped receiver.
 
@@ -27,9 +27,9 @@ See [design.md](design.md) for the visual specifications and [assets/fonts](asse
 
 1. Run `cargo run --locked`. Phonaris checks for an existing receiver. If the CLI is missing, choose **Install Soloist**. Phonaris uses curl and tar to download [Spotify’s official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) into `~/.local/share/phonaris/bin/soloist`. This copy takes precedence over PATH inside Phonaris.
 2. Choose **Get API key** to open the [Soloist dashboard](https://developer.spotify.com/dashboard/soloist) with a Premium account. Generate and copy your key, then choose **Paste key** and **Save and start**. Soloist saves the key using `setup-api-key` over standard input. On later launches, Phonaris connects to a running receiver or tries the saved key automatically.
-3. In Spotify on the same network, select **Phonaris** from the devices menu if prompted. Phonaris checks again every three seconds while waiting for device selection. Saving a key alone does not confirm login.
+3. In Spotify on the same network, select **Phonaris** from the devices menu if prompted. Phonaris listens for login events while waiting for device selection. Saving a key alone does not confirm login.
 
-Phonaris starts its receiver with a loopback WebSocket and stops it when the window closes. An existing external receiver stays under your control. Start it with `soloist --device-name Phonaris --ws 127.0.0.1:0` using the default data directory. Stop it before changing the key. Use **Refresh** for changes made in Spotify.
+Phonaris starts its receiver with a loopback WebSocket and stops it when the window closes. An existing external receiver stays under your control. Start it with `soloist --device-name Phonaris --ws 127.0.0.1:0` using the default data directory. Stop it before changing the key. Playback and queue changes arrive over the persistent [Soloist WebSocket API](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). Use **Refresh** to request a fresh snapshot.
 
 ## Development
 
@@ -41,4 +41,4 @@ cargo test --locked -p soloist
 
 The check script runs formatting verification, Clippy with warnings denied, workspace tests and a native build. CI runs it on both architectures. Backend tests need no graphical session or account. Keep Cargo.lock under version control. Renovate uses the repository configuration in `renovate.json` to bump dependency ranges.
 
-The root package owns the GPUI window and interaction state. The independent `crates/soloist` library owns command execution, timeouts, errors and snapshot decoding. See [CLAUDE.md](CLAUDE.md) for the repository skills.
+The root package owns the GPUI window and interaction state. The independent `crates/soloist` library owns receiver setup, WebSocket discovery, commands and event decoding. Serde decodes typed events and commands. The nutype definitions in `crates/soloist/src/domain.rs` validate playback values, metadata and Spotify URIs during deserialization. See [CLAUDE.md](CLAUDE.md) for the repository skills.
