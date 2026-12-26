@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked
 state=$(mktemp -d)
-trap 'rm -f "$state/position" "$state/status" "$state/title" "$state/setup" "$state/key" "$state/pid" "$state/pair" && rmdir "$state"' EXIT
+trap 'rm -f "$state/theme" "$state/position" "$state/status" "$state/title" "$state/setup" "$state/key" "$state/pid" "$state/pair" && rmdir "$state"' EXIT
 if [ "${1:-}" = --setup ]; then
     touch "$state/setup"
 fi

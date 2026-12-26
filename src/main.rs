@@ -1,8 +1,14 @@
+mod display;
+mod player;
+mod theme;
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
 use soloist::{Control, Error, Playback, Session};
+use std::time::{Duration, Instant};
+use theme::Theme;
+
 #[cfg(target_os = "macos")]
 gpui::actions!(phonaris, [Quit]);
 
@@ -29,6 +35,11 @@ enum Action {
 
 struct Player {
     focus: FocusHandle,
+    theme: Theme,
+    queue_focus: Option<usize>,
+    snapshot_at: Instant,
+    preference_error: bool,
+    choosing_theme: bool,
     session: Option<Session>,
     screen: Screen,
     key: Option<String>,
@@ -37,6 +48,26 @@ struct Player {
 }
 
 impl Player {
+    fn tick(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let update = this.update(cx, |player, cx| {
+                    if let Screen::Player(state) = &player.screen
+                        && state.status == "playing"
+                        && state.position_ms.is_some()
+                    {
+                        cx.notify();
+                    }
+                });
+                if update.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn request(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.progress.is_some() {
             return;
@@ -86,6 +117,9 @@ impl Player {
             let (session, result) = response.await;
             this.update(cx, |player, cx| {
                 player.progress = None;
+                player.snapshot_at = Instant::now();
+                player.queue_focus = None;
+                player.choosing_theme = false;
                 player.screen = match result {
                     Ok(screen) => screen,
                     Err(Error::Missing) => Screen::Install,
@@ -109,6 +143,46 @@ impl Player {
         .detach();
     }
 
+    fn theme_selector(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let style = self.theme.style();
+        div()
+            .child(div().flex().gap_2().children(Theme::ALL.map(|theme| {
+                let selected = self.theme == theme;
+                theme
+                    .base()
+                    .id(theme.name())
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(narrow, |d| d.flex_col())
+                    .gap_2()
+                    .py_2()
+                    .min_h(px(52.))
+                    .border_2()
+                    .border_color(rgb(if selected { style.active } else { 0x686f70 }))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.82))
+                    .child(theme.mark().w(px(38.)).h(px(24.)))
+                    .child(
+                        div()
+                            .font_family("Manrope")
+                            .text_size(px(if narrow { 11. } else { 14. }))
+                            .child(theme.name()),
+                    )
+                    .on_click(cx.listener(move |player, _, _, cx| {
+                        player.theme = theme;
+                        player.preference_error = theme.save().is_err();
+                        player.choosing_theme = player.preference_error;
+                        cx.notify();
+                    }))
+            })))
+            .when(self.preference_error, |d| {
+                d.child("Could not save your theme. It will apply for this session.")
+            })
+    }
+
     fn button(
         &self,
         label: &'static str,
@@ -123,8 +197,12 @@ impl Player {
             .flex()
             .items_center()
             .rounded_sm()
-            .bg(rgb(if primary { 0xbaf685 } else { 0xf5f7f5 }))
-            .text_color(rgb(0x151816))
+            .bg(rgb(if primary {
+                self.theme.style().active
+            } else {
+                self.theme.style().text
+            }))
+            .text_color(rgb(self.theme.style().surface))
             .when(self.progress.is_some(), |button| button.opacity(0.55))
             .when(self.progress.is_none(), |button| {
                 button
@@ -132,26 +210,70 @@ impl Player {
                     .hover(|style| style.opacity(0.8))
                     .on_click(cx.listener(move |player, _, _, cx| player.request(action, cx)))
             })
-            .child(label)
+            .child(self.theme.label(label))
     }
 }
 
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div()
-            .bg(rgb(0x151816))
-            .text_color(rgb(0xf5f7f5))
+        let root = self
+            .theme
+            .base()
             .size_full()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|player, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|player, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if matches!(player.screen, Screen::Key)
                     && key.key == "v"
                     && (key.modifiers.platform || key.modifiers.control)
                 {
                     player.request(Action::Paste, cx);
+                } else if let Screen::Player(state) = &player.screen {
+                    match key.key.as_str() {
+                        "space" => player.request(Action::Control(Self::toggle(state)), cx),
+                        "m" if !window.is_fullscreen() => {
+                            let current = window.viewport_size();
+                            if current.width < px(540.) || current.height < px(264.) {
+                                window.resize(size(px(704.), px(264.)));
+                            } else {
+                                window.resize(size(px(360.), px(80.)));
+                            }
+                        }
+                        "t" => {
+                            player.choosing_theme = !player.choosing_theme;
+                            cx.notify();
+                        }
+                        "escape" => {
+                            player.choosing_theme = false;
+                            player.queue_focus = None;
+                            cx.notify();
+                        }
+                        "q" => player.show_queue(state.index, cx),
+                        "r" => player.request(Action::Check, cx),
+                        "up" | "down" => {
+                            let current = player.queue_focus.unwrap_or(state.index);
+                            player.queue_focus = Some(if key.key == "up" {
+                                current.saturating_sub(1)
+                            } else {
+                                (current + 1).min(state.queue.len())
+                            });
+                            cx.notify();
+                        }
+                        "enter" => {
+                            if let Some(index) = player.queue_focus
+                                && state
+                                    .tracks()
+                                    .nth(index)
+                                    .is_some_and(|track| track.can_play())
+                            {
+                                player.request(Action::Control(Control::QueueItem(index)), cx)
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }));
+        let style = self.theme.style();
         let owned = self.session.as_ref().is_some_and(Session::owns_receiver);
         let mut row = div().flex().flex_wrap().gap_2();
         let (status, title, detail) = match &self.screen {
@@ -219,22 +341,45 @@ impl Render for Player {
                     "If Soloist is already running, make sure it started with --ws 127.0.0.1:0.",
                 )
             }
+            Screen::Player(_) if self.choosing_theme => {
+                return root
+                    .id("appearance")
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .when(window.viewport_size().height >= px(180.), |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(self.theme.logo().w(px(144.)).h(px(28.)))
+                                        .child(
+                                            self.theme
+                                                .label("Appearance")
+                                                .text_color(rgb(style.active)),
+                                        ),
+                                )
+                            })
+                            .child(self.theme_selector(window.viewport_size().width < px(570.), cx))
+                            .when(window.viewport_size().height >= px(220.), |d| {
+                                d.child(
+                                    div().text_sm().text_color(rgb(style.secondary)).child(
+                                        "Choose a theme or press Esc to return to the player.",
+                                    ),
+                                )
+                            }),
+                    )
+                    .into_any_element();
+            }
             Screen::Player(state) => {
-                let (label, control) = if state.status == "playing" {
-                    ("Pause", Control::Pause)
-                } else {
-                    ("Play", Control::Play)
-                };
-                row = row
-                    .child(self.button("Previous", Action::Control(Control::Previous), false, cx))
-                    .child(self.button(label, Action::Control(control), true, cx))
-                    .child(self.button("Next", Action::Control(Control::Next), false, cx))
-                    .child(self.button("Refresh", Action::Check, false, cx));
-                (
-                    state.status.as_str(),
-                    state.track.title.as_deref().unwrap_or("No track selected"),
-                    "",
-                )
+                return root
+                    .child(self.playback(state, window, cx))
+                    .into_any_element();
             }
         };
         let narrow = window.viewport_size().width < px(570.);
@@ -248,25 +393,32 @@ impl Render for Player {
                     .gap_3()
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(rgb(0xbaf685))
-                            .child(status.to_owned()),
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(self.theme.logo().w(px(144.)).h(px(28.)))
+                            .child(self.theme.label(status).text_color(rgb(style.active))),
                     )
+                    .child(self.theme_selector(narrow, cx))
                     .child(
                         div()
                             .text_size(px(if narrow { 20. } else { 24. }))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title.to_owned()),
+                            .child(title),
                     )
                     .when(!detail.is_empty(), |d| {
-                        d.child(div().text_sm().text_color(rgb(0xb7c0bd)).child(detail))
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(style.secondary))
+                                .child(detail),
+                        )
                     })
                     .when_some(self.message.clone(), |d, m| {
-                        d.child(div().text_sm().text_color(rgb(0xbaf685)).child(m))
+                        d.child(div().text_sm().text_color(rgb(style.active)).child(m))
                     })
                     .when_some(self.progress, |d, m| {
-                        d.child(div().text_sm().text_color(rgb(0xbaf685)).child(m))
+                        d.child(div().text_sm().text_color(rgb(style.active)).child(m))
                     })
                     .child(row),
             )
@@ -290,7 +442,7 @@ fn main() {
             }
         })
         .detach();
-
+        theme::load_fonts(cx);
         let dimensions = size(px(704.), px(344.));
         let bounds = Bounds::centered(None, dimensions, cx);
         cx.open_window(
@@ -306,13 +458,18 @@ fn main() {
                     window.focus(&focus, cx);
                     let mut player = Player {
                         focus,
+                        theme: Theme::load(),
+                        queue_focus: None,
+                        snapshot_at: Instant::now(),
+                        preference_error: false,
+                        choosing_theme: false,
                         session: Some(Session::default()),
                         screen: Screen::Checking,
                         key: None,
                         message: None,
                         progress: None,
                     };
-
+                    Player::tick(cx);
                     player.request(Action::Check, cx);
                     player
                 })
