@@ -13,13 +13,15 @@ The workspace selects stable Rust with Clippy and rustfmt.
 
 Run `./scripts/demo` to build and open the app with two synthetic tracks. Try Next, Previous and Play/Pause. The script puts a fake CLI on the app's PATH for this run only.
 
+Run `./scripts/demo --setup` to try onboarding with the fake CLI. Paste any single dummy word, choose **Save and start**, then **Check connection**. The demo skips the download and simulates device selection. Never use a real key for the demo.
+
 ## Connect to Spotify Soloist
 
-1. [Install Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) separately and put `soloist` on PATH. Follow Spotify's setup instructions and use `soloist setup-api-key` for the first run.
-2. Start the receiver with `soloist --ws 127.0.0.1:0`. Keep it running and choose it as the playback device in Spotify Connect.
-3. In a second terminal under the same user, verify `soloist ctl now --json`, then run `cargo run --locked`.
+1. Run `cargo run --locked`. Phonaris checks for an existing receiver. If the CLI is missing, choose **Install Soloist**. Phonaris uses curl and tar to download [Spotify’s official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) into `~/.local/share/phonaris/bin/soloist`. This copy takes precedence over PATH inside Phonaris.
+2. Choose **Get API key** to open the [Soloist dashboard](https://developer.spotify.com/dashboard/soloist) with a Premium account. Generate and copy your key, then choose **Paste key** and **Save and start**. Soloist saves the key using `setup-api-key` over standard input. On later launches, choose **Use saved key**.
+3. In Spotify on the same network, select **Phonaris** from the devices menu and choose **Check connection** in Phonaris. Saving a key alone does not confirm login.
 
-Phonaris uses [local CLI discovery](https://developer.spotify.com/personal/documentation/soloist/reference/soloist-ctl) with the default data directory. Soloist owns authentication, audio and daemon lifetime. The window reads playback on launch, after controls and on Refresh. Use Refresh for changes made in Spotify.
+Phonaris starts its receiver with a loopback WebSocket and stops it when the window closes. An existing external receiver stays under your control. Start it with `soloist --device-name Phonaris --ws 127.0.0.1:0` using the default data directory. Stop it before changing the key. Use **Refresh** for changes made in Spotify.
 
 ## Development
 

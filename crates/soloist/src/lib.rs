@@ -1,4 +1,6 @@
 //! Local Spotify Soloist control. Authentication and discovery belong to Soloist.
+mod setup;
+pub use setup::Session;
 use std::{io, process::Stdio, time::Duration};
 
 use async_io::Timer;
@@ -18,6 +20,18 @@ pub enum Error {
     Timeout,
     #[error("Unexpected response from Soloist.")]
     InvalidResponse,
+    #[error("Download failed. Check your connection, curl and tar, then retry.")]
+    Install,
+    #[error("This Soloist build expired. Download the latest version.")]
+    Expired,
+    #[error("Soloist could not start. Check your key and audio device.")]
+    Startup,
+    #[error("Stop the running Soloist receiver before changing its key.")]
+    Running,
+    #[error("Copy a single Soloist API key and paste it again.")]
+    InvalidKey,
+    #[error("Soloist could not save the key. Check your installation.")]
+    Save,
     #[error("Could not run soloist ctl.")]
     Failed,
 }
@@ -28,15 +42,48 @@ pub enum Control {
     Play,
     Pause,
     Next,
+    Seek(u64),
+    QueueItem(usize),
 }
 
-impl Control {
-    fn verb(self) -> &'static str {
-        match self {
-            Self::Previous => "prev",
-            Self::Play => "play",
-            Self::Pause => "pause",
-            Self::Next => "next",
+#[derive(Debug, PartialEq)]
+pub struct Track {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    uri: Option<String>,
+}
+
+impl Track {
+    pub fn can_play(&self) -> bool {
+        self.uri.is_some()
+    }
+
+    fn parse(item: &serde_json::Value) -> Self {
+        let data = &item["decorations"];
+        let name = |entity: &serde_json::Value| {
+            entity
+                .pointer("/decorations/identity/name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        };
+        let artists = data["creators"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|creator| name(&creator["entity"]))
+            .collect::<Vec<_>>();
+        Self {
+            title: name(item),
+            artist: (!artists.is_empty()).then(|| artists.join(", ")),
+            album: name(&data["parent"]["entity"]),
+            duration_ms: data["playback"]["duration_ms"].as_u64().filter(|v| *v > 0),
+            uri: item["uri"]
+                .as_str()
+                .filter(|uri| uri.starts_with("spotify:"))
+                .map(String::from),
         }
     }
 }
@@ -44,7 +91,11 @@ impl Control {
 #[derive(Debug, PartialEq)]
 pub struct Playback {
     pub status: String,
-    pub title: Option<String>,
+    pub track: Track,
+    pub position_ms: Option<u64>,
+    pub volume: Option<u64>,
+    pub queue: Vec<Track>,
+    pub index: usize,
 }
 
 impl Playback {
@@ -52,31 +103,36 @@ impl Playback {
         let json: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
         let status = json["status"].as_str().ok_or(Error::InvalidResponse)?;
-        let title = json
-            .pointer("/item/decorations/identity/name")
-            .and_then(|value| value.as_str())
-            .filter(|name| !name.is_empty());
         Ok(Self {
             status: status.into(),
-            title: title.map(String::from),
+            track: Track::parse(&json["item"]),
+            position_ms: json["position"]["position_ms"].as_u64(),
+            volume: json["volume"].as_u64(),
+            queue: Vec::new(),
+            index: 0,
         })
     }
-}
 
-pub async fn now() -> Result<Playback, Error> {
-    Playback::parse(&ctl(&["now", "--json"]).await?)
-}
+    fn set_queue(&mut self, bytes: &[u8]) {
+        let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            return;
+        };
+        let entries = |key: &str| {
+            json[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| Track::parse(&entry["item"]))
+        };
+        self.queue = entries("previous").rev().collect();
+        self.index = self.queue.len();
+        self.queue.extend(entries("upcoming"));
+    }
 
-pub async fn send(control: Control) -> Result<(), Error> {
-    ctl(&[control.verb()]).await.map(|_| ())
-}
-
-async fn ctl(args: &[&str]) -> Result<Vec<u8>, Error> {
-    run(
-        Command::new("soloist").arg("ctl").args(args),
-        Duration::from_secs(5),
-    )
-    .await
+    pub fn tracks(&self) -> impl Iterator<Item = &Track> {
+        let (before, after) = self.queue.split_at(self.index);
+        before.iter().chain([&self.track]).chain(after)
+    }
 }
 
 async fn run(command: &mut Command, timeout: Duration) -> Result<Vec<u8>, Error> {
@@ -119,9 +175,39 @@ mod tests {
         assert_eq!(
             Playback::parse(snapshot)
                 .expect("snapshot")
+                .track
                 .title
                 .as_deref(),
             Some("Orbit")
+        );
+    }
+
+    #[test]
+    fn reads_metadata_and_orders_queue_around_current_item() {
+        let mut state = Playback::parse(
+            br#"{"status":"paused","volume":65,"position":{"position_ms":1200},
+            "item":{"decorations":{"identity":{"name":"Orbit"},"playback":{"duration_ms":9000},
+            "parent":{"entity":{"decorations":{"identity":{"name":"Sky"}}}},
+            "creators":[{"entity":{"decorations":{"identity":{"name":"A"}}}}]}}}"#,
+        )
+        .expect("now");
+        state.set_queue(
+            br#"{"previous":[{"item":{"decorations":{"identity":{"name":"B"}}}},{"item":{}}],
+            "upcoming":[{"item":{"decorations":{"identity":{"name":"C"}}}}]}"#,
+        );
+        assert_eq!(state.index, 2);
+        assert_eq!(
+            state
+                .tracks()
+                .map(|t| t.title.as_deref())
+                .collect::<Vec<_>>(),
+            [None, Some("B"), Some("Orbit"), Some("C")]
+        );
+        assert_eq!(state.track.album.as_deref(), Some("Sky"));
+        assert_eq!(state.track.artist.as_deref(), Some("A"));
+        assert_eq!(
+            (state.position_ms, state.track.duration_ms, state.volume),
+            (Some(1200), Some(9000), Some(65))
         );
     }
 
@@ -130,6 +216,7 @@ mod tests {
         assert_eq!(
             Playback::parse(br#"{"status":"idle"}"#)
                 .expect("idle")
+                .track
                 .title,
             None
         );

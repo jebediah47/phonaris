@@ -1,32 +1,107 @@
 use gpui::{
-    App, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, rgb, size,
 };
-use soloist::{Control, Playback};
+use soloist::{Control, Error, Playback, Session};
+#[cfg(target_os = "macos")]
+gpui::actions!(phonaris, [Quit]);
 
-#[derive(Default)]
+enum Screen {
+    Checking,
+    Install,
+    Key,
+    Connect,
+    Player(Playback),
+    Unavailable,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Check,
+    Install,
+    Dashboard,
+    Paste,
+    Save,
+    Start,
+    ChangeKey,
+    Control(Control),
+}
+
 struct Player {
-    playback: Option<Result<Playback, soloist::Error>>,
-    busy: bool,
+    focus: FocusHandle,
+    session: Option<Session>,
+    screen: Screen,
+    key: Option<String>,
+    message: Option<String>,
+    progress: Option<&'static str>,
 }
 
 impl Player {
-    fn request(&mut self, control: Option<Control>, cx: &mut Context<Self>) {
-        if self.busy {
+    fn request(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.progress.is_some() {
             return;
         }
-        self.busy = true;
+        let label = match action {
+            Action::Dashboard => {
+                cx.open_url("https://developer.spotify.com/dashboard/soloist");
+                return;
+            }
+            Action::Paste => {
+                self.key = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .filter(|text| !text.trim().is_empty());
+                self.message = self.key.is_none().then(|| Error::InvalidKey.to_string());
+                cx.notify();
+                return;
+            }
+            Action::Install => "Downloading Soloist…",
+            Action::Save => "Saving key and starting Soloist…",
+            Action::Start => "Starting Soloist…",
+            Action::ChangeKey => "Stopping the Phonaris receiver…",
+            Action::Check | Action::Control(_) => "Checking playback…",
+        };
+        let Some(mut session) = self.session.take() else {
+            return;
+        };
+        let key = self.key.take();
+        self.progress = Some(label);
+        self.message = None;
         cx.notify();
         let response = cx.background_spawn(async move {
-            if let Some(control) = control {
-                soloist::send(control).await?;
-            }
-            soloist::now().await
+            let result = match action {
+                Action::Install => session.install().await.map(|_| Screen::Key),
+                Action::ChangeKey => session.stop_owned().await.map(|_| Screen::Key),
+                Action::Save => session.start(key).await.map(Screen::Player),
+                Action::Start => session.start(None).await.map(Screen::Player),
+                Action::Check => session.playback(None).await.map(Screen::Player),
+                Action::Control(control) => {
+                    session.playback(Some(control)).await.map(Screen::Player)
+                }
+                _ => unreachable!(),
+            };
+            (session, result)
         });
         cx.spawn(async move |this, cx| {
-            let playback = response.await;
+            let (session, result) = response.await;
             this.update(cx, |player, cx| {
-                player.playback = Some(playback);
-                player.busy = false;
+                player.progress = None;
+                player.screen = match result {
+                    Ok(screen) => screen,
+                    Err(Error::Missing) => Screen::Install,
+                    Err(Error::Offline) if !session.owns_receiver() => Screen::Key,
+                    Err(Error::Rejected) => Screen::Connect,
+                    Err(error) => {
+                        player.message = Some(error.to_string());
+                        match error {
+                            Error::Install | Error::Expired => Screen::Install,
+                            Error::Startup | Error::Save | Error::InvalidKey => Screen::Key,
+                            _ if session.owns_receiver() => Screen::Connect,
+                            _ => Screen::Unavailable,
+                        }
+                    }
+                };
+                player.session = Some(session);
                 cx.notify();
             })
             .ok();
@@ -37,20 +112,21 @@ impl Player {
     fn button(
         &self,
         label: &'static str,
-        action: Option<Control>,
+        action: Action,
+        primary: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let primary = matches!(action, Some(Control::Play | Control::Pause));
         div()
             .id(label)
-            .px_4()
-            .py_2()
-            .rounded_full()
-            .text_sm()
-            .bg(rgb(if primary { 0xbaf685 } else { 0x303431 }))
-            .text_color(rgb(if primary { 0x122510 } else { 0xf2f5f2 }))
-            .when(self.busy, |button| button.opacity(0.55))
-            .when(!self.busy, |button| {
+            .px_3()
+            .min_h(px(40.))
+            .flex()
+            .items_center()
+            .rounded_sm()
+            .bg(rgb(if primary { 0xbaf685 } else { 0xf5f7f5 }))
+            .text_color(rgb(0x151816))
+            .when(self.progress.is_some(), |button| button.opacity(0.55))
+            .when(self.progress.is_none(), |button| {
                 button
                     .cursor_pointer()
                     .hover(|style| style.opacity(0.8))
@@ -61,73 +137,183 @@ impl Player {
 }
 
 impl Render for Player {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (status, title) = match &self.playback {
-            None => ("Connecting", "Spotify Soloist".to_owned()),
-            Some(Err(error)) => ("Unavailable", error.to_string()),
-            Some(Ok(state)) => (
-                state.status.as_str(),
-                state
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| "No track selected".into()),
-            ),
-        };
-        let toggle = if status == "playing" {
-            ("Pause", Control::Pause)
-        } else {
-            ("Play", Control::Play)
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .p_6()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = div()
             .bg(rgb(0x151816))
             .text_color(rgb(0xf5f7f5))
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|player, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if matches!(player.screen, Screen::Key)
+                    && key.key == "v"
+                    && (key.modifiers.platform || key.modifiers.control)
+                {
+                    player.request(Action::Paste, cx);
+                }
+            }));
+        let owned = self.session.as_ref().is_some_and(Session::owns_receiver);
+        let mut row = div().flex().flex_wrap().gap_2();
+        let (status, title, detail) = match &self.screen {
+            Screen::Checking => ("Connecting", "Spotify Soloist", ""),
+            Screen::Install => {
+                row = row
+                    .child(self.button("Install Soloist", Action::Install, true, cx))
+                    .child(self.button("Check again", Action::Check, false, cx));
+                (
+                    "Setup   /   01",
+                    "Set up Spotify Soloist",
+                    "Download the player from Spotify for this user, or add soloist to your PATH and check again.",
+                )
+            }
+            Screen::Key => {
+                row = row
+                    .child(self.button("Get API key ↗", Action::Dashboard, false, cx))
+                    .child(self.button(
+                        if self.key.is_some() {
+                            "Paste again"
+                        } else {
+                            "Paste key"
+                        },
+                        Action::Paste,
+                        self.key.is_none(),
+                        cx,
+                    ));
+                row = if self.key.is_some() {
+                    row.child(self.button("Save and start", Action::Save, true, cx))
+                } else {
+                    row.child(self.button("Use saved key", Action::Start, false, cx))
+                        .child(self.button("Refresh", Action::Check, false, cx))
+                };
+                (
+                    "Setup   /   02",
+                    "Connect your Spotify account",
+                    if self.key.is_some() {
+                        "••••••••   Key pasted. Saving replaces the key stored by Soloist on this computer."
+                    } else {
+                        "Generate a Soloist API key with Spotify Premium. Copy it, then paste it here. Soloist stores the key on this computer."
+                    },
+                )
+            }
+            Screen::Connect => {
+                row = row.child(self.button("Check connection", Action::Check, true, cx));
+                if owned {
+                    row =
+                        row.child(self.button("Stop and change key", Action::ChangeKey, false, cx));
+                }
+                (
+                    "Setup   /   03",
+                    "Choose a device in Spotify",
+                    if owned {
+                        "Open Spotify on the same network. In the devices menu, choose Phonaris, then check the connection here."
+                    } else {
+                        "Select your running Soloist device in Spotify Connect on the same network, then check the connection here."
+                    },
+                )
+            }
+            Screen::Unavailable => {
+                row = row.child(self.button("Refresh", Action::Check, true, cx));
+                (
+                    "Unavailable",
+                    "Check Spotify Soloist",
+                    "If Soloist is already running, make sure it started with --ws 127.0.0.1:0.",
+                )
+            }
+            Screen::Player(state) => {
+                let (label, control) = if state.status == "playing" {
+                    ("Pause", Control::Pause)
+                } else {
+                    ("Play", Control::Play)
+                };
+                row = row
+                    .child(self.button("Previous", Action::Control(Control::Previous), false, cx))
+                    .child(self.button(label, Action::Control(control), true, cx))
+                    .child(self.button("Next", Action::Control(Control::Next), false, cx))
+                    .child(self.button("Refresh", Action::Check, false, cx));
+                (
+                    state.status.as_str(),
+                    state.track.title.as_deref().unwrap_or("No track selected"),
+                    "",
+                )
+            }
+        };
+        let narrow = window.viewport_size().width < px(570.);
+        root.id("setup")
+            .overflow_y_scroll()
             .child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(0xbaf685))
-                    .child(format!("SOLOIST   /   {}", status.to_uppercase())),
-            )
-            .child(div().text_xl().truncate().child(title))
-            .child(
-                div()
+                    .p_5()
                     .flex()
-                    .gap_2()
-                    .when(matches!(self.playback, Some(Ok(_))), |row| {
-                        row.child(self.button("Previous", Some(Control::Previous), cx))
-                            .child(self.button(toggle.0, Some(toggle.1), cx))
-                            .child(self.button("Next", Some(Control::Next), cx))
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xbaf685))
+                            .child(status.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(if narrow { 20. } else { 24. }))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(title.to_owned()),
+                    )
+                    .when(!detail.is_empty(), |d| {
+                        d.child(div().text_sm().text_color(rgb(0xb7c0bd)).child(detail))
                     })
-                    .child(self.button(if self.busy { "Checking…" } else { "Refresh" }, None, cx)),
+                    .when_some(self.message.clone(), |d, m| {
+                        d.child(div().text_sm().text_color(rgb(0xbaf685)).child(m))
+                    })
+                    .when_some(self.progress, |d, m| {
+                        d.child(div().text_sm().text_color(rgb(0xbaf685)).child(m))
+                    })
+                    .child(row),
             )
+            .into_any_element()
     }
 }
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+            cx.set_menus([
+                gpui::Menu::new("Phonaris").items([gpui::MenuItem::action("Quit Phonaris", Quit)])
+            ]);
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        let dimensions = size(px(560.), px(220.));
+
+        let dimensions = size(px(704.), px(344.));
         let bounds = Bounds::centered(None, dimensions, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(dimensions),
+                window_min_size: Some(size(px(360.), px(80.))),
                 ..Default::default()
             },
             |window, cx| {
                 window.set_window_title("Phonaris");
                 cx.new(|cx| {
-                    let mut player = Player::default();
-                    player.request(None, cx);
+                    let focus = cx.focus_handle();
+                    window.focus(&focus, cx);
+                    let mut player = Player {
+                        focus,
+                        session: Some(Session::default()),
+                        screen: Screen::Checking,
+                        key: None,
+                        message: None,
+                        progress: None,
+                    };
+
+                    player.request(Action::Check, cx);
                     player
                 })
             },
