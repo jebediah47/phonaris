@@ -53,7 +53,12 @@ impl Player {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let update = this.update(cx, |player, cx| {
-                    if let Screen::Player(state) = &player.screen
+                    if matches!(player.screen, Screen::Connect)
+                        && player.message.is_none()
+                        && player.snapshot_at.elapsed() >= Duration::from_secs(3)
+                    {
+                        player.request(Action::Check, cx);
+                    } else if let Screen::Player(state) = &player.screen
                         && state.status == "playing"
                         && state.position_ms.is_some()
                     {
@@ -327,9 +332,9 @@ impl Render for Player {
                     "Setup   /   03",
                     "Choose a device in Spotify",
                     if owned {
-                        "Open Spotify on the same network. In the devices menu, choose Phonaris, then check the connection here."
+                        "Open Spotify on the same network. In the devices menu, choose Phonaris."
                     } else {
-                        "Select your running Soloist device in Spotify Connect on the same network, then check the connection here."
+                        "Select your running Soloist device in Spotify Connect on the same network."
                     },
                 )
             }
