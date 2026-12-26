@@ -14,5 +14,19 @@ dbg_macro = "deny"
 todo = "deny"
 unwrap_used = "warn"
 
+[package]
+name = "phonaris"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "wayland", "x11"] }
+soloist = { path = "crates/soloist" }
+
 [profile.dev]
 debug = 1
