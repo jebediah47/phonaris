@@ -52,7 +52,7 @@ impl Session {
             },
         )
         .await;
-        if result.is_err() && !matches!(result, Err(Error::Rejected)) {
+        if !matches!(result, Ok(_) | Err(Error::Rejected | Error::CommandFailed)) {
             self.connection = None;
         }
         result
@@ -66,7 +66,7 @@ impl Session {
             Ok(Some(state)) => Ok(state),
             Ok(None) => self.playback(None).await,
             Err(error) => {
-                if !matches!(error, Error::Rejected) {
+                if !matches!(error, Error::Rejected | Error::CommandFailed) {
                     self.connection = None;
                     self.check_child()?;
                 }

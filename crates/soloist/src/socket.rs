@@ -234,7 +234,7 @@ impl Connection {
                             self.state = None;
                             Err(Error::Rejected)
                         }
-                        Event::Error => Err(Error::Rejected),
+                        Event::Error => Err(Error::CommandFailed),
                         _ => Ok(event),
                     };
                 }
@@ -285,15 +285,7 @@ impl Connection {
             Control::Pause => (Command::Pause, None, None),
             Control::Play => (Command::Play, None, None),
             Control::Seek(ms) => (Command::Seek, Some(ms), None),
-            Control::QueueItem(index) => {
-                let uri = self
-                    .state
-                    .as_ref()
-                    .and_then(|s| s.tracks().nth(index))
-                    .and_then(|t| t.uri.clone())
-                    .ok_or(Error::Rejected)?;
-                (Command::Play, None, Some(uri))
-            }
+            Control::QueueItem(uri) => (Command::Play, None, Some(uri)),
         };
         self.send(command, position, uri.as_ref()).await?;
         loop {
@@ -313,10 +305,11 @@ impl Connection {
         if fresh {
             while !matches!(self.receive().await?, Event::AuthState { logged_in: true }) {}
         }
+        let request_state = !fresh || control.is_some();
         if let Some(control) = control {
             self.control(control).await?;
         }
-        if !fresh || control.is_some() {
+        if request_state {
             self.send(Command::GetState, None, None).await?;
         }
         loop {
@@ -388,7 +381,7 @@ mod tests {
             }
         }))
         .expect("metadata");
-        assert!(!track.can_play());
+        assert!(track.play().is_none());
         assert_eq!(track.title, None);
         assert_eq!(track.duration_ms, None);
         assert_eq!(track.album.expect("album").into_inner(), "Sky");
@@ -449,6 +442,11 @@ mod tests {
             send!(
                 json!({"type":"queue_changed","upcoming":[{"item":{"uri":"spotify:track:demo"}}]})
             );
+            send!(
+                json!({"type":"queue_changed","upcoming":[{"item":{"uri":"spotify:track:replacement"}}]})
+            );
+            expect_command!(json!({"type":"command","command":"seek","position_ms":2000}));
+            send!(json!({"type":"error","message":"synthetic failure"}));
             expect_command!(json!({"type":"command","command":"play","uri":"spotify:track:demo"}));
             send!(json!({"type":"volume_changed","volume":23}));
             send!(json!({"type":"command_result","command":"play"}));
@@ -465,11 +463,14 @@ mod tests {
         });
         block_on(async {
             let mut client = Connection::open(addr).await.expect("connection");
-            client.refresh(None, true).await.expect("login");
-            let state = client
-                .refresh(Some(Control::QueueItem(1)), false)
-                .await
-                .expect("play");
+            let displayed = client.refresh(None, true).await.expect("login");
+            let selection = displayed.queue[0].play().expect("playable");
+            client.next_update().await.expect("replacement queue");
+            assert!(matches!(
+                client.control(Control::Seek(PositionMs::new(2000))).await,
+                Err(Error::CommandFailed)
+            ));
+            let state = client.refresh(Some(selection), false).await.expect("play");
             assert_eq!(
                 state.track.title.as_ref().map(|name| name.as_str()),
                 Some("Daybreak")

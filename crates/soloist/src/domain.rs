@@ -85,7 +85,7 @@ fn is_spotify_uri(value: &str) -> bool {
     validate(predicate = is_spotify_uri),
     derive(Clone, Debug, PartialEq, Deserialize, Serialize)
 )]
-pub(crate) struct SpotifyUri(String);
+pub struct SpotifyUri(String);
 
 // Keys travel only from the clipboard to the setup process's stdin.
 #[nutype(

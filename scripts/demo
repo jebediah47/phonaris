@@ -6,8 +6,9 @@ cargo build --locked -p soloist --example demo_receiver
 target=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
 state=$(mktemp -d)
 export PHONARIS_DEMO="$state" PHONARIS_DEMO_RECEIVER="$target/examples/demo_receiver"
+receiver=''
 cleanup() {
-    if [ -n "${receiver:-}" ]; then
+    if [ -n "$receiver" ]; then
         kill "$receiver" 2>/dev/null || true
         wait "$receiver" 2>/dev/null || true
     fi

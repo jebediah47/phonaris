@@ -22,7 +22,7 @@ enum Screen {
     Unavailable,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     Check,
     Install,
@@ -124,30 +124,45 @@ impl Player {
             Update(Result<Playback, Error>),
         }
         let (updates, responses) = async_channel::bounded(1);
-        cx.background_spawn(async move {
-            let mut session = Session::default();
-            loop {
-                let input = future::or(async { Input::Request(requests.recv().await) }, async {
-                    Input::Update(session.next_update().await)
-                })
-                .await;
-                let (requested, result) = match input {
-                    Input::Request(Err(_)) => break,
-                    Input::Request(Ok((action, key))) => {
-                        (true, Self::execute(&mut session, action, key).await)
+        let shutdown = updates.clone();
+        let mut worker = Some(cx.background_spawn(async move {
+            future::or(updates.closed(), async {
+                let mut session = Session::default();
+                loop {
+                    let input =
+                        future::or(async { Input::Request(requests.recv().await) }, async {
+                            Input::Update(session.next_update().await)
+                        })
+                        .await;
+                    let (requested, result) = match input {
+                        Input::Request(Err(_)) => break,
+                        Input::Request(Ok((action, key))) => {
+                            (true, Self::execute(&mut session, action, key).await)
+                        }
+                        Input::Update(Err(Error::Offline)) => (
+                            false,
+                            Self::execute(&mut session, Action::Check, None).await,
+                        ),
+                        Input::Update(update) => (false, update.map(Box::new).map(Screen::Player)),
+                    };
+                    if updates
+                        .send((requested, session.owns_receiver(), result))
+                        .await
+                        .is_err()
+                    {
+                        break;
                     }
-                    Input::Update(Err(Error::Offline)) => (
-                        false,
-                        Self::execute(&mut session, Action::Check, None).await,
-                    ),
-                    Input::Update(update) => (false, update.map(Box::new).map(Screen::Player)),
-                };
-                if updates
-                    .send((requested, session.owns_receiver(), result))
-                    .await
-                    .is_err()
-                {
-                    break;
+                }
+            })
+            .await;
+        }));
+        // The last window may already be gone when GPUI runs quit hooks.
+        App::on_app_quit(cx, move |_| {
+            shutdown.close();
+            let worker = worker.take();
+            async move {
+                if let Some(worker) = worker {
+                    worker.await;
                 }
             }
         })
@@ -176,6 +191,10 @@ impl Player {
             self.choosing_theme = false;
         } else if let Ok(Screen::Player(state)) = &result {
             self.queue_focus = self.queue_focus.map(|i| i.min(state.queue.len()));
+        }
+        if matches!(result, Err(Error::CommandFailed)) && matches!(self.screen, Screen::Player(_)) {
+            self.message = Some(Error::CommandFailed.to_string());
+            return;
         }
         self.message = None;
         self.screen = match result {
@@ -260,7 +279,9 @@ impl Player {
                 button
                     .cursor_pointer()
                     .hover(|style| style.opacity(0.8))
-                    .on_click(cx.listener(move |player, _, _, cx| player.request(action, cx)))
+                    .on_click(
+                        cx.listener(move |player, _, _, cx| player.request(action.clone(), cx)),
+                    )
             })
             .child(self.theme.label(label))
     }
@@ -312,13 +333,12 @@ impl Render for Player {
                             cx.notify();
                         }
                         "enter" => {
-                            if let Some(index) = player.queue_focus
-                                && state
-                                    .tracks()
-                                    .nth(index)
-                                    .is_some_and(|track| track.can_play())
-                            {
-                                player.request(Action::Control(Control::QueueItem(index)), cx)
+                            let selection = player
+                                .queue_focus
+                                .and_then(|index| state.tracks().nth(index))
+                                .and_then(|track| track.play());
+                            if let Some(control) = selection {
+                                player.request(Action::Control(control), cx)
                             }
                         }
                         _ => {}
