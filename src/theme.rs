@@ -2,12 +2,24 @@ use gpui::ParentElement;
 use gpui::{App, Div, FontWeight, Img, Styled, div, rgb};
 use std::{borrow::Cow, env, fs, path::PathBuf};
 
+pub(crate) fn render_image(data: &[u8]) -> gpui::RenderImage {
+    let (width, rest) = data.split_first_chunk::<4>().expect("artwork width");
+    let (height, pixels) = rest.split_first_chunk::<4>().expect("artwork height");
+    let buffer = image::RgbaImage::from_raw(
+        u32::from_le_bytes(*width),
+        u32::from_le_bytes(*height),
+        pixels.to_vec(),
+    )
+    .expect("invalid artwork dimensions");
+    gpui::RenderImage::new([image::Frame::new(buffer)])
+}
+
 macro_rules! artwork {
     ($($part:expr),+) => {{
-        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui::RenderImage>> =
             std::sync::LazyLock::new(|| {
-                let data = include_bytes!(concat!("../assets/", $($part,)+ ".svg"));
-                std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, data.to_vec()))
+                let data = include_bytes!(concat!(env!("OUT_DIR"), "/", $($part,)+ ".bgra"));
+                std::sync::Arc::new($crate::theme::render_image(data))
             });
         gpui::img(IMAGE.clone())
     }}
@@ -173,4 +185,34 @@ fn theme_names_round_trip_and_unknown_values_use_contemporary() {
     }
     assert_eq!(Theme::parse(""), Theme::Contemporary);
     assert_eq!(Theme::parse("unknown"), Theme::Contemporary);
+}
+
+#[test]
+fn prebuilt_artwork_matches_gpui_svg_rendering() {
+    use std::sync::Arc;
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    macro_rules! compare {
+        ($name:literal) => {{
+            let ready = render_image(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/",
+                $name,
+                ".bgra"
+            )));
+            let svg = renderer
+                .render_single_frame(include_bytes!(concat!("../assets/", $name, ".svg")), 1.)
+                .expect("reference SVG");
+            assert_eq!(ready.size(0), svg.size(0));
+            assert!(
+                ready.as_bytes(0) == svg.as_bytes(0),
+                "pixel mismatch in {}",
+                $name
+            );
+        }};
+    }
+    compare!("vintage-panel");
+    compare!("dial");
+    compare!("millennium-panel");
+    compare!("contemporary-logo");
+    compare!("vintage-key");
 }
