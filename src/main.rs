@@ -1,9 +1,12 @@
+mod display;
+mod player;
 mod theme;
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
 use soloist::{Control, Error, Playback, Session};
+use std::time::{Duration, Instant};
 use theme::Theme;
 
 #[cfg(target_os = "macos")]
@@ -33,6 +36,8 @@ enum Action {
 struct Player {
     focus: FocusHandle,
     theme: Theme,
+    queue_focus: Option<usize>,
+    snapshot_at: Instant,
     preference_error: bool,
     choosing_theme: bool,
     session: Option<Session>,
@@ -43,6 +48,26 @@ struct Player {
 }
 
 impl Player {
+    fn tick(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let update = this.update(cx, |player, cx| {
+                    if let Screen::Player(state) = &player.screen
+                        && state.status == "playing"
+                        && state.position_ms.is_some()
+                    {
+                        cx.notify();
+                    }
+                });
+                if update.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn request(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.progress.is_some() {
             return;
@@ -92,6 +117,8 @@ impl Player {
             let (session, result) = response.await;
             this.update(cx, |player, cx| {
                 player.progress = None;
+                player.snapshot_at = Instant::now();
+                player.queue_focus = None;
                 player.choosing_theme = false;
                 player.screen = match result {
                     Ok(screen) => screen,
@@ -194,22 +221,53 @@ impl Render for Player {
             .base()
             .size_full()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|player, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|player, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if matches!(player.screen, Screen::Key)
                     && key.key == "v"
                     && (key.modifiers.platform || key.modifiers.control)
                 {
                     player.request(Action::Paste, cx);
-                } else if matches!(player.screen, Screen::Player(_)) {
+                } else if let Screen::Player(state) = &player.screen {
                     match key.key.as_str() {
+                        "space" => player.request(Action::Control(Self::toggle(state)), cx),
+                        "m" if !window.is_fullscreen() => {
+                            let current = window.viewport_size();
+                            if current.width < px(540.) || current.height < px(264.) {
+                                window.resize(size(px(704.), px(264.)));
+                            } else {
+                                window.resize(size(px(360.), px(80.)));
+                            }
+                        }
                         "t" => {
                             player.choosing_theme = !player.choosing_theme;
                             cx.notify();
                         }
                         "escape" => {
                             player.choosing_theme = false;
+                            player.queue_focus = None;
                             cx.notify();
+                        }
+                        "q" => player.show_queue(state.index, cx),
+                        "r" => player.request(Action::Check, cx),
+                        "up" | "down" => {
+                            let current = player.queue_focus.unwrap_or(state.index);
+                            player.queue_focus = Some(if key.key == "up" {
+                                current.saturating_sub(1)
+                            } else {
+                                (current + 1).min(state.queue.len())
+                            });
+                            cx.notify();
+                        }
+                        "enter" => {
+                            if let Some(index) = player.queue_focus
+                                && state
+                                    .tracks()
+                                    .nth(index)
+                                    .is_some_and(|track| track.can_play())
+                            {
+                                player.request(Action::Control(Control::QueueItem(index)), cx)
+                            }
                         }
                         _ => {}
                     }
@@ -319,21 +377,9 @@ impl Render for Player {
                     .into_any_element();
             }
             Screen::Player(state) => {
-                let (label, control) = if state.status == "playing" {
-                    ("Pause", Control::Pause)
-                } else {
-                    ("Play", Control::Play)
-                };
-                row = row
-                    .child(self.button("Previous", Action::Control(Control::Previous), false, cx))
-                    .child(self.button(label, Action::Control(control), true, cx))
-                    .child(self.button("Next", Action::Control(Control::Next), false, cx))
-                    .child(self.button("Refresh", Action::Check, false, cx));
-                (
-                    state.status.as_str(),
-                    state.track.title.as_deref().unwrap_or("No track selected"),
-                    "",
-                )
+                return root
+                    .child(self.playback(state, window, cx))
+                    .into_any_element();
             }
         };
         let narrow = window.viewport_size().width < px(570.);
@@ -358,8 +404,7 @@ impl Render for Player {
                         div()
                             .text_size(px(if narrow { 20. } else { 24. }))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title.to_owned()),
+                            .child(title),
                     )
                     .when(!detail.is_empty(), |d| {
                         d.child(
@@ -414,6 +459,8 @@ fn main() {
                     let mut player = Player {
                         focus,
                         theme: Theme::load(),
+                        queue_focus: None,
+                        snapshot_at: Instant::now(),
                         preference_error: false,
                         choosing_theme: false,
                         session: Some(Session::default()),
@@ -422,6 +469,7 @@ fn main() {
                         message: None,
                         progress: None,
                     };
+                    Player::tick(cx);
                     player.request(Action::Check, cx);
                     player
                 })

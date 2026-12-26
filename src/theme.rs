@@ -12,6 +12,7 @@ macro_rules! artwork {
         gpui::img(IMAGE.clone())
     }}
 }
+pub(crate) use artwork;
 
 pub fn load_fonts(cx: &App) {
     macro_rules! fonts {
@@ -45,8 +46,10 @@ pub struct Style {
     pub text: u32,
     pub active: u32,
     pub secondary: u32,
+    pub title: &'static str,
     pub body: &'static str,
     pub controls: &'static str,
+    pub clock: &'static str,
 }
 
 impl Theme {
@@ -65,24 +68,30 @@ impl Theme {
                 text: 0xf5f7f5,
                 active: 0x96d9bd,
                 secondary: 0xb7c0bd,
+                title: "Manrope",
                 body: "Manrope",
                 controls: "Manrope",
+                clock: "Saira",
             },
             Vintage => Style {
                 surface: 0xefe9dc,
                 text: 0x241f19,
                 active: 0xae300f,
                 secondary: 0x403931,
+                title: "Fraunces",
                 body: "Archivo",
                 controls: "Archivo Narrow",
+                clock: "Barlow Condensed",
             },
             Millennium => Style {
                 surface: 0x0b141b,
                 text: 0xe1f2fe,
                 active: 0xa4dbf9,
                 secondary: 0xb5cbd8,
+                title: "Michroma",
                 body: "Michroma",
                 controls: "Michroma",
+                clock: "M PLUS 1 Code",
             },
         }
     }
@@ -155,7 +164,7 @@ macro_rules! themed_art {
         })+
     }}
 }
-themed_art!(logo, mark);
+themed_art!(logo, mark, previous, pause, next, play);
 
 #[test]
 fn theme_names_round_trip_and_unknown_values_use_contemporary() {

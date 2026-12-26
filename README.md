@@ -15,6 +15,14 @@ Run `./scripts/demo` to build and open the app with two synthetic tracks. Try Ne
 
 Run `./scripts/demo --setup` to try onboarding with the fake CLI. Paste any single dummy word, choose **Save and start**, then **Check connection**. The demo skips the download and simulates device selection. Never use a real key for the demo.
 
+## Appearance and controls
+
+Contemporary Hi-Fi is the default. Choose Vintage or Millennium during setup, or press **T** in the player to reopen the same selector. Phonaris stores the choice in `~/.config/phonaris/theme`. Each demo uses its own temporary preference.
+
+Click the scale to seek. **Space** toggles playback, **Q** opens the queue, **↑** and **↓** move focus, **Enter** plays the focused item, **Esc** returns to the player and **R** refreshes the snapshot. The index counts items in the queue window reported by Soloist. Press **M** to switch between the 360 × 80 mini player and the 704 × 264 desktop player.
+
+See [design.md](design.md) for the visual specifications and [assets/fonts](assets/fonts/) for the bundled font licenses.
+
 ## Connect to Spotify Soloist
 
 1. Run `cargo run --locked`. Phonaris checks for an existing receiver. If the CLI is missing, choose **Install Soloist**. Phonaris uses curl and tar to download [Spotify’s official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) into `~/.local/share/phonaris/bin/soloist`. This copy takes precedence over PATH inside Phonaris.
