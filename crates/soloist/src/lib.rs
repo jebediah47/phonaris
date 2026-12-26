@@ -2,10 +2,11 @@
 mod domain;
 mod setup;
 mod socket;
+use domain::PlaybackSpeed;
 pub use domain::{
-    AlbumName, ApiKey, ArtistName, DurationMs, PlaybackStatus, PositionMs, TrackTitle, Volume,
+    AlbumName, ApiKey, ArtistName, DurationMs, PlaybackStatus, PositionMs, SpotifyUri, TrackTitle,
+    Volume,
 };
-use domain::{PlaybackSpeed, SpotifyUri};
 use serde::Deserialize;
 pub use setup::Session;
 use std::{io, process::Stdio, time::Duration};
@@ -23,6 +24,8 @@ pub enum Error {
     Offline,
     #[error("Check your Spotify Connect session and try again.")]
     Rejected,
+    #[error("Soloist declined the command.")]
+    CommandFailed,
     #[error("Soloist took too long to respond.")]
     Timeout,
     #[error("Unexpected response from Soloist.")]
@@ -43,14 +46,14 @@ pub enum Error {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Control {
     Previous,
     Play,
     Pause,
     Next,
     Seek(PositionMs),
-    QueueItem(usize),
+    QueueItem(SpotifyUri),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -64,8 +67,8 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn can_play(&self) -> bool {
-        self.uri.is_some()
+    pub fn play(&self) -> Option<Control> {
+        self.uri.clone().map(Control::QueueItem)
     }
 }
 

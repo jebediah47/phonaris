@@ -68,11 +68,11 @@ impl Player {
                 })),
             )
             .when(self.progress.is_none(), |d| {
-                d.cursor_pointer().hover(|s| s.opacity(0.7)).on_click(
-                    cx.listener(move |player, _, _, cx| {
-                        player.request(Action::Control(control), cx)
-                    }),
-                )
+                d.cursor_pointer()
+                    .hover(|s| s.opacity(0.7))
+                    .on_click(cx.listener(move |player, _, _, cx| {
+                        player.request(Action::Control(control.clone()), cx)
+                    }))
             })
     }
     fn queue(&self, state: &Playback, focus: usize, rows: usize, cx: &mut Context<Self>) -> Div {
@@ -110,9 +110,12 @@ impl Player {
                             } else {
                                 FontWeight::MEDIUM
                             })
-                            .when(track.can_play(), |d| {
+                            .when_some(track.play(), |d, control| {
                                 d.cursor_pointer()
                                     .hover(|style| style.text_color(rgb(s.active)))
+                                    .on_click(cx.listener(move |player, _, _, cx| {
+                                        player.request(Action::Control(control.clone()), cx)
+                                    }))
                             })
                             .child(div().w(px(52.)).font_family(s.clock).child(format!(
                                 "{} {:02}",
@@ -150,11 +153,6 @@ impl Player {
                                     .font_family(s.clock)
                                     .child(time(track.duration_ms.map(DurationMs::into_inner))),
                             )
-                            .when(track.can_play(), |d| {
-                                d.on_click(cx.listener(move |player, _, _, cx| {
-                                    player.request(Action::Control(Control::QueueItem(i)), cx)
-                                }))
-                            })
                     }),
             )
     }
@@ -171,6 +169,7 @@ impl Player {
             .as_ref()
             .map(|name| name.as_str())
             .unwrap_or("No track selected");
+        let title = self.message.as_deref().unwrap_or(title);
         let index = state.index;
         let toggle = Self::toggle(state);
         let root = div().size_full().flex().flex_col().justify_center();
