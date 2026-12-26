@@ -1,4 +1,4 @@
-use super::{Control, Error, Playback, run};
+use super::{ApiKey, Control, Error, Playback, run, socket::Connection};
 use async_io::Timer;
 use async_process::{Child, Command};
 use futures_lite::{AsyncWriteExt, future};
@@ -11,7 +11,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub struct Session {
     child: Option<Child>,
-    queue_uris: Vec<Option<String>>,
+    connection: Option<Connection>,
 }
 
 fn managed_path() -> Option<PathBuf> {
@@ -34,34 +34,45 @@ async fn ctl(args: &[&str]) -> Result<Vec<u8>, Error> {
 impl Session {
     pub async fn playback(&mut self, control: Option<Control>) -> Result<Playback, Error> {
         self.check_child()?;
-        if let Some(control) = control {
-            let argument;
-            let args: &[&str] = match control {
-                Control::Previous => &["prev"],
-                Control::Next => &["next"],
-                Control::Pause => &["pause"],
-                Control::Play => &["play"],
-                Control::Seek(ms) => {
-                    argument = ms.to_string();
-                    &["seek", &argument]
+        let result = future::or(
+            async {
+                let fresh = self.connection.is_none();
+                if fresh {
+                    self.connection = Some(Connection::connect().await?);
                 }
-                Control::QueueItem(index) => {
-                    let uri = self
-                        .queue_uris
-                        .get(index)
-                        .and_then(Option::as_deref)
-                        .ok_or(Error::Rejected)?;
-                    &["play", uri]
+                self.connection
+                    .as_mut()
+                    .ok_or(Error::Offline)?
+                    .refresh(control, fresh)
+                    .await
+            },
+            async {
+                Timer::after(TIMEOUT).await;
+                Err(Error::Timeout)
+            },
+        )
+        .await;
+        if result.is_err() && !matches!(result, Err(Error::Rejected)) {
+            self.connection = None;
+        }
+        result
+    }
+
+    pub async fn next_update(&mut self) -> Result<Playback, Error> {
+        let Some(connection) = &mut self.connection else {
+            return std::future::pending().await;
+        };
+        match connection.next_update().await {
+            Ok(Some(state)) => Ok(state),
+            Ok(None) => self.playback(None).await,
+            Err(error) => {
+                if !matches!(error, Error::Rejected) {
+                    self.connection = None;
+                    self.check_child()?;
                 }
-            };
-            ctl(args).await?;
+                Err(error)
+            }
         }
-        let mut state = Playback::parse(&ctl(&["now", "--json"]).await?)?;
-        if let Ok(queue) = ctl(&["queue", "--json"]).await {
-            state.set_queue(&queue);
-        }
-        self.queue_uris = state.tracks().map(|t| t.uri.clone()).collect();
-        Ok(state)
     }
 
     fn check_child(&mut self) -> Result<(), Error> {
@@ -105,7 +116,7 @@ impl Session {
         extract(&archive, &path).await.map_err(|_| Error::Install)
     }
 
-    pub async fn start(&mut self, key: Option<String>) -> Result<Playback, Error> {
+    pub async fn start(&mut self, key: Option<ApiKey>) -> Result<Playback, Error> {
         // status checks for a process even when its WebSocket is disabled.
         match ctl(&["status"]).await {
             Err(Error::Offline) => (),
@@ -144,6 +155,7 @@ impl Session {
     }
 
     pub async fn stop_owned(&mut self) -> Result<(), Error> {
+        self.connection = None;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             child.status().await.map_err(|_| Error::Failed)?;
@@ -181,11 +193,7 @@ async fn extract(archive: &std::path::Path, path: &std::path::Path) -> io::Resul
     Ok(())
 }
 
-async fn save_key(command: &mut Command, key: &str) -> Result<(), Error> {
-    let key = key.trim();
-    if key.is_empty() || key.contains(char::is_whitespace) || key.contains(char::is_control) {
-        return Err(Error::InvalidKey);
-    }
+async fn save_key(command: &mut Command, key: &ApiKey) -> Result<(), Error> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -231,16 +239,17 @@ mod tests {
             [ "$line" = synthetic ] && ! read -r extra
         "#,
         ]);
-        block_on(save_key(&mut command, " synthetic\r\n")).expect("single line");
+        block_on(save_key(
+            &mut command,
+            &ApiKey::try_new(" synthetic\r\n").expect("key"),
+        ))
+        .expect("single line");
     }
 
     #[test]
     fn invalid_paste_does_not_launch_setup() {
         for paste in ["  ", "one\ntwo", "a\0b", "two words"] {
-            assert!(matches!(
-                block_on(save_key(&mut Command::new("/nonexistent"), paste)),
-                Err(Error::InvalidKey)
-            ));
+            assert!(ApiKey::try_new(paste).is_err());
         }
     }
 
@@ -248,7 +257,7 @@ mod tests {
     fn failed_setup_does_not_expose_output() {
         let result = block_on(save_key(
             Command::new("sh").args(["-c", "cat >&2; exit 1"]),
-            "synthetic",
+            &ApiKey::try_new("synthetic").expect("key"),
         ));
         assert!(matches!(result, Err(Error::Save)));
     }

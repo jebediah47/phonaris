@@ -1,5 +1,12 @@
 //! Local Spotify Soloist control. Authentication and discovery belong to Soloist.
+mod domain;
 mod setup;
+mod socket;
+pub use domain::{
+    AlbumName, ApiKey, ArtistName, DurationMs, PlaybackStatus, PositionMs, TrackTitle, Volume,
+};
+use domain::{PlaybackSpeed, SpotifyUri};
+use serde::Deserialize;
 pub use setup::Session;
 use std::{io, process::Stdio, time::Duration};
 
@@ -42,91 +49,79 @@ pub enum Control {
     Play,
     Pause,
     Next,
-    Seek(u64),
+    Seek(PositionMs),
     QueueItem(usize),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(try_from = "serde_json::Value")]
 pub struct Track {
-    pub title: Option<String>,
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub duration_ms: Option<u64>,
-    uri: Option<String>,
+    pub title: Option<TrackTitle>,
+    pub artist: Option<ArtistName>,
+    pub album: Option<AlbumName>,
+    pub duration_ms: Option<DurationMs>,
+    uri: Option<SpotifyUri>,
 }
 
 impl Track {
     pub fn can_play(&self) -> bool {
         self.uri.is_some()
     }
+}
 
-    fn parse(item: &serde_json::Value) -> Self {
+impl TryFrom<serde_json::Value> for Track {
+    type Error = &'static str;
+
+    fn try_from(item: serde_json::Value) -> Result<Self, Self::Error> {
+        if !item.is_object() {
+            return Err("expected a Soloist entity");
+        }
+        // A missing or invalid decoration affects only that field.
+
         let data = &item["decorations"];
-        let name = |entity: &serde_json::Value| {
-            entity
-                .pointer("/decorations/identity/name")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-        };
         let artists = data["creators"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|creator| name(&creator["entity"]))
+            .filter_map(|creator| {
+                ArtistName::deserialize(&creator["entity"]["decorations"]["identity"]["name"]).ok()
+            })
+            .map(ArtistName::into_inner)
             .collect::<Vec<_>>();
-        Self {
-            title: name(item),
-            artist: (!artists.is_empty()).then(|| artists.join(", ")),
-            album: name(&data["parent"]["entity"]),
-            duration_ms: data["playback"]["duration_ms"].as_u64().filter(|v| *v > 0),
-            uri: item["uri"]
-                .as_str()
-                .filter(|uri| uri.starts_with("spotify:"))
-                .map(String::from),
-        }
+        Ok(Self {
+            title: TrackTitle::deserialize(&data["identity"]["name"]).ok(),
+            artist: ArtistName::try_new(artists.join(", ")).ok(),
+            album: AlbumName::deserialize(
+                &data["parent"]["entity"]["decorations"]["identity"]["name"],
+            )
+            .ok(),
+            duration_ms: DurationMs::deserialize(&data["playback"]["duration_ms"]).ok(),
+            uri: SpotifyUri::deserialize(&item["uri"]).ok(),
+        })
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Playback {
-    pub status: String,
+    pub status: PlaybackStatus,
     pub track: Track,
-    pub position_ms: Option<u64>,
-    pub volume: Option<u64>,
+    pub position_ms: Option<PositionMs>,
+    position_at: std::time::Instant,
+    speed: PlaybackSpeed,
+    pub volume: Option<Volume>,
     pub queue: Vec<Track>,
     pub index: usize,
 }
 
 impl Playback {
-    fn parse(bytes: &[u8]) -> Result<Self, Error> {
-        let json: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
-        let status = json["status"].as_str().ok_or(Error::InvalidResponse)?;
-        Ok(Self {
-            status: status.into(),
-            track: Track::parse(&json["item"]),
-            position_ms: json["position"]["position_ms"].as_u64(),
-            volume: json["volume"].as_u64(),
-            queue: Vec::new(),
-            index: 0,
+    pub fn elapsed_ms(&self) -> Option<PositionMs> {
+        let position = self
+            .position_ms?
+            .advance(self.position_at.elapsed().as_secs_f64() * 1000., self.speed);
+        Some(match self.track.duration_ms {
+            Some(duration) => PositionMs::new(position.into_inner().min(duration.into_inner())),
+            None => position,
         })
-    }
-
-    fn set_queue(&mut self, bytes: &[u8]) {
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-            return;
-        };
-        let entries = |key: &str| {
-            json[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|entry| Track::parse(&entry["item"]))
-        };
-        self.queue = entries("previous").rev().collect();
-        self.index = self.queue.len();
-        self.queue.extend(entries("upcoming"));
     }
 
     pub fn tracks(&self) -> impl Iterator<Item = &Track> {
@@ -167,46 +162,65 @@ mod tests {
     use super::*;
     use futures_lite::future::block_on;
 
+    fn parse_snapshot(bytes: &[u8]) -> Result<Playback, Error> {
+        serde_json::from_slice::<socket::Snapshot>(bytes)
+            .map(socket::Snapshot::playback)
+            .map_err(|_| Error::InvalidResponse)
+    }
+
     #[test]
     fn reads_item_instead_of_context() {
         let snapshot =
             br#"{"status":"playing","item":{"decorations":{"identity":{"name":"Orbit"}}},
             "context":{"decorations":{"identity":{"name":"Playlist"}}}}"#;
         assert_eq!(
-            Playback::parse(snapshot)
+            parse_snapshot(snapshot)
                 .expect("snapshot")
                 .track
                 .title
-                .as_deref(),
+                .as_ref()
+                .map(|name| name.as_str()),
             Some("Orbit")
         );
     }
 
     #[test]
     fn reads_metadata_and_orders_queue_around_current_item() {
-        let mut state = Playback::parse(
+        let mut state = parse_snapshot(
             br#"{"status":"paused","volume":65,"position":{"position_ms":1200},
             "item":{"decorations":{"identity":{"name":"Orbit"},"playback":{"duration_ms":9000},
             "parent":{"entity":{"decorations":{"identity":{"name":"Sky"}}}},
             "creators":[{"entity":{"decorations":{"identity":{"name":"A"}}}}]}}}"#,
         )
         .expect("now");
-        state.set_queue(
+        let queue: socket::Queue = serde_json::from_slice(
             br#"{"previous":[{"item":{"decorations":{"identity":{"name":"B"}}}},{"item":{}}],
             "upcoming":[{"item":{"decorations":{"identity":{"name":"C"}}}}]}"#,
-        );
+        )
+        .expect("queue");
+        queue.apply(&mut state);
         assert_eq!(state.index, 2);
         assert_eq!(
             state
                 .tracks()
-                .map(|t| t.title.as_deref())
+                .map(|t| t.title.as_ref().map(|name| name.as_str()))
                 .collect::<Vec<_>>(),
             [None, Some("B"), Some("Orbit"), Some("C")]
         );
-        assert_eq!(state.track.album.as_deref(), Some("Sky"));
-        assert_eq!(state.track.artist.as_deref(), Some("A"));
         assert_eq!(
-            (state.position_ms, state.track.duration_ms, state.volume),
+            state.track.album.as_ref().map(|name| name.as_str()),
+            Some("Sky")
+        );
+        assert_eq!(
+            state.track.artist.as_ref().map(|name| name.as_str()),
+            Some("A")
+        );
+        assert_eq!(
+            (
+                state.position_ms.map(PositionMs::into_inner),
+                state.track.duration_ms.map(DurationMs::into_inner),
+                state.volume.map(Volume::into_inner)
+            ),
             (Some(1200), Some(9000), Some(65))
         );
     }
@@ -214,7 +228,7 @@ mod tests {
     #[test]
     fn idle_may_have_no_item() {
         assert_eq!(
-            Playback::parse(br#"{"status":"idle"}"#)
+            parse_snapshot(br#"{"status":"idle"}"#)
                 .expect("idle")
                 .track
                 .title,
@@ -226,7 +240,7 @@ mod tests {
     fn rejects_missing_status_and_malformed_output() {
         for input in ["{}", "not JSON"] {
             assert!(matches!(
-                Playback::parse(input.as_bytes()),
+                parse_snapshot(input.as_bytes()),
                 Err(Error::InvalidResponse)
             ));
         }

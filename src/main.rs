@@ -1,12 +1,13 @@
 mod display;
 mod player;
 mod theme;
+use futures_lite::future;
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
-use soloist::{Control, Error, Playback, Session};
-use std::time::{Duration, Instant};
+use soloist::{ApiKey, Control, Error, Playback, PlaybackStatus, Session};
+use std::time::Duration;
 use theme::Theme;
 
 #[cfg(target_os = "macos")]
@@ -17,7 +18,7 @@ enum Screen {
     Install,
     Key,
     Connect,
-    Player(Playback),
+    Player(Box<Playback>),
     Unavailable,
 }
 
@@ -37,12 +38,12 @@ struct Player {
     focus: FocusHandle,
     theme: Theme,
     queue_focus: Option<usize>,
-    snapshot_at: Instant,
+    owned: bool,
     preference_error: bool,
     choosing_theme: bool,
-    session: Option<Session>,
+    requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
-    key: Option<String>,
+    key: Option<ApiKey>,
     message: Option<String>,
     progress: Option<&'static str>,
 }
@@ -53,13 +54,8 @@ impl Player {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let update = this.update(cx, |player, cx| {
-                    if matches!(player.screen, Screen::Connect)
-                        && player.message.is_none()
-                        && player.snapshot_at.elapsed() >= Duration::from_secs(3)
-                    {
-                        player.request(Action::Check, cx);
-                    } else if let Screen::Player(state) = &player.screen
-                        && state.status == "playing"
+                    if let Screen::Player(state) = &player.screen
+                        && state.status == PlaybackStatus::Playing
                         && state.position_ms.is_some()
                     {
                         cx.notify();
@@ -86,7 +82,7 @@ impl Player {
                 self.key = cx
                     .read_from_clipboard()
                     .and_then(|item| item.text())
-                    .filter(|text| !text.trim().is_empty());
+                    .and_then(|text| ApiKey::try_new(text).ok());
                 self.message = self.key.is_none().then(|| Error::InvalidKey.to_string());
                 cx.notify();
                 return;
@@ -97,55 +93,106 @@ impl Player {
             Action::ChangeKey => "Stopping the Phonaris receiver…",
             Action::Check | Action::Control(_) => "Checking playback…",
         };
-        let Some(mut session) = self.session.take() else {
+        if self.requests.try_send((action, self.key.take())).is_err() {
             return;
-        };
-        let key = self.key.take();
+        }
         self.progress = Some(label);
         self.message = None;
         cx.notify();
-        let response = cx.background_spawn(async move {
-            let result = match action {
-                Action::Install => session.install().await.map(|_| Screen::Key),
-                Action::ChangeKey => session.stop_owned().await.map(|_| Screen::Key),
-                Action::Save => session.start(key).await.map(Screen::Player),
-                Action::Start => session.start(None).await.map(Screen::Player),
-                Action::Check => session.playback(None).await.map(Screen::Player),
-                Action::Control(control) => {
-                    session.playback(Some(control)).await.map(Screen::Player)
-                }
-                _ => unreachable!(),
-            };
-            (session, result)
-        });
-        cx.spawn(async move |this, cx| {
-            let (session, result) = response.await;
-            this.update(cx, |player, cx| {
-                player.progress = None;
-                player.snapshot_at = Instant::now();
-                player.queue_focus = None;
-                player.choosing_theme = false;
-                player.screen = match result {
-                    Ok(screen) => screen,
-                    Err(Error::Missing) => Screen::Install,
-                    Err(Error::Offline) if !session.owns_receiver() => Screen::Key,
-                    Err(Error::Rejected) => Screen::Connect,
-                    Err(error) => {
-                        player.message = Some(error.to_string());
-                        match error {
-                            Error::Install | Error::Expired => Screen::Install,
-                            Error::Startup | Error::Save | Error::InvalidKey => Screen::Key,
-                            _ if session.owns_receiver() => Screen::Connect,
-                            _ => Screen::Unavailable,
-                        }
+    }
+
+    async fn execute(
+        session: &mut Session,
+        action: Action,
+        key: Option<ApiKey>,
+    ) -> Result<Screen, Error> {
+        let state = match action {
+            Action::Install => return session.install().await.map(|_| Screen::Key),
+            Action::ChangeKey => return session.stop_owned().await.map(|_| Screen::Key),
+            Action::Save => session.start(key).await?,
+            Action::Start => session.start(None).await?,
+            Action::Check => session.playback(None).await?,
+            Action::Control(control) => session.playback(Some(control)).await?,
+            Action::Dashboard | Action::Paste => unreachable!(),
+        };
+        Ok(Screen::Player(Box::new(state)))
+    }
+
+    fn listen(requests: async_channel::Receiver<(Action, Option<ApiKey>)>, cx: &mut Context<Self>) {
+        enum Input {
+            Request(Result<(Action, Option<ApiKey>), async_channel::RecvError>),
+            Update(Result<Playback, Error>),
+        }
+        let (updates, responses) = async_channel::bounded(1);
+        cx.background_spawn(async move {
+            let mut session = Session::default();
+            loop {
+                let input = future::or(async { Input::Request(requests.recv().await) }, async {
+                    Input::Update(session.next_update().await)
+                })
+                .await;
+                let (requested, result) = match input {
+                    Input::Request(Err(_)) => break,
+                    Input::Request(Ok((action, key))) => {
+                        (true, Self::execute(&mut session, action, key).await)
                     }
+                    Input::Update(Err(Error::Offline)) => (
+                        false,
+                        Self::execute(&mut session, Action::Check, None).await,
+                    ),
+                    Input::Update(update) => (false, update.map(Box::new).map(Screen::Player)),
                 };
-                player.session = Some(session);
-                cx.notify();
-            })
-            .ok();
+                if updates
+                    .send((requested, session.owns_receiver(), result))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            while let Ok((requested, owned, result)) = responses.recv().await {
+                if this
+                    .update(cx, |player, cx| {
+                        player.apply_update(requested, owned, result);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_update(&mut self, requested: bool, owned: bool, result: Result<Screen, Error>) {
+        self.owned = owned;
+        if requested {
+            self.progress = None;
+            self.queue_focus = None;
+            self.choosing_theme = false;
+        } else if let Ok(Screen::Player(state)) = &result {
+            self.queue_focus = self.queue_focus.map(|i| i.min(state.queue.len()));
+        }
+        self.message = None;
+        self.screen = match result {
+            Ok(screen) => screen,
+            Err(Error::Missing) => Screen::Install,
+            Err(Error::Offline) if !owned => Screen::Key,
+            Err(Error::Rejected) => Screen::Connect,
+            Err(error) => {
+                self.message = Some(error.to_string());
+                match error {
+                    Error::Install | Error::Expired => Screen::Install,
+                    Error::Startup | Error::Save | Error::InvalidKey => Screen::Key,
+                    _ if owned => Screen::Connect,
+                    _ => Screen::Unavailable,
+                }
+            }
+        };
     }
 
     fn theme_selector(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -279,7 +326,7 @@ impl Render for Player {
                 }
             }));
         let style = self.theme.style();
-        let owned = self.session.as_ref().is_some_and(Session::owns_receiver);
+        let owned = self.owned;
         let mut row = div().flex().flex_wrap().gap_2();
         let (status, title, detail) = match &self.screen {
             Screen::Checking => ("Connecting", "Spotify Soloist", ""),
@@ -461,14 +508,16 @@ fn main() {
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
+                    let (requests, receiver) = async_channel::bounded(1);
+                    Player::listen(receiver, cx);
                     let mut player = Player {
                         focus,
                         theme: Theme::load(),
                         queue_focus: None,
-                        snapshot_at: Instant::now(),
+                        owned: false,
                         preference_error: false,
                         choosing_theme: false,
-                        session: Some(Session::default()),
+                        requests,
                         screen: Screen::Checking,
                         key: None,
                         message: None,
