@@ -189,6 +189,10 @@ pub(super) struct Connection {
 }
 
 impl Connection {
+    pub(super) fn latest(&self) -> Option<&Playback> {
+        self.state.as_ref()
+    }
+
     pub(super) async fn connect() -> Result<Self, Error> {
         Self::open(endpoint(&data_dir()?)?).await
     }
@@ -446,6 +450,7 @@ mod tests {
                 json!({"type":"queue_changed","upcoming":[{"item":{"uri":"spotify:track:replacement"}}]})
             );
             expect_command!(json!({"type":"command","command":"seek","position_ms":2000}));
+            send!(json!({"type":"volume_changed","volume":42}));
             send!(json!({"type":"error","message":"synthetic failure"}));
             expect_command!(json!({"type":"command","command":"play","uri":"spotify:track:demo"}));
             send!(json!({"type":"volume_changed","volume":23}));
@@ -470,6 +475,13 @@ mod tests {
                 client.control(Control::Seek(PositionMs::new(2000))).await,
                 Err(Error::CommandFailed)
             ));
+            assert_eq!(
+                client
+                    .latest()
+                    .and_then(|state| state.volume)
+                    .map(Volume::into_inner),
+                Some(42)
+            );
             let state = client.refresh(Some(selection), false).await.expect("play");
             assert_eq!(
                 state.track.title.as_ref().map(|name| name.as_str()),

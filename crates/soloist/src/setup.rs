@@ -58,6 +58,11 @@ impl Session {
         result
     }
 
+    /// Includes broadcasts received while waiting for a command result.
+    pub fn latest(&self) -> Option<&Playback> {
+        self.connection.as_ref()?.latest()
+    }
+
     pub async fn next_update(&mut self) -> Result<Playback, Error> {
         let Some(connection) = &mut self.connection else {
             return std::future::pending().await;

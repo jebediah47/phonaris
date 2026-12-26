@@ -145,11 +145,18 @@ impl Player {
                         ),
                         Input::Update(update) => (false, update.map(Box::new).map(Screen::Player)),
                     };
-                    if updates
-                        .send((requested, session.owns_receiver(), result))
-                        .await
-                        .is_err()
+                    let owned = session.owns_receiver();
+                    // A rejected command can still have consumed broadcasts.
+                    if matches!(result, Err(Error::CommandFailed))
+                        && let Some(state) = session.latest()
+                        && updates
+                            .send((false, owned, Ok(Screen::Player(Box::new(state.clone())))))
+                            .await
+                            .is_err()
                     {
+                        break;
+                    }
+                    if updates.send((requested, owned, result)).await.is_err() {
                         break;
                     }
                 }
