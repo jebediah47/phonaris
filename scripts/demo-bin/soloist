@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "${PHONARIS_DEMO:?Run scripts/demo}"
+case "$*" in
+    "ctl now --json")
+        printf '{"status":"%s","item":{"decorations":{"identity":{"name":"%s"}}}}\n' "$(cat status)" "$(cat title)" ;;
+    "ctl play") echo playing > status ;;
+    "ctl pause") echo paused > status ;;
+    "ctl next") echo Daybreak > title ;;
+    "ctl prev") echo Orbit > title ;;
+    *) exit 1 ;;
+esac
