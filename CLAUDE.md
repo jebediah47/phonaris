@@ -27,3 +27,12 @@ and reruns the relevant checks.
 Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every
 commit message and pull request title. Use `type: description` or `type(scope): description`,
 for example `fix(soloist): handle missing playback metadata`.
+
+Always use `gh stack` for stacked pull requests. Manually chaining PR bases alone
+does not register a GitHub stack.
+
+- Use `gh stack init` and `gh stack add` to build a stack, then `gh stack submit` to publish it.
+- For existing unstacked PRs, run `gh stack link` with PR numbers from bottom to top,
+  then `gh stack checkout <top-pr-number>` to enable local tracking.
+- Verify the stack number, PR order and current branch with `gh stack view --short`
+  before reporting the stack as open. Share the GitHub stack URL.
