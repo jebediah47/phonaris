@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+cargo build --locked
+state=$(mktemp -d)
+trap 'rm -f "$state/status" "$state/title" && rmdir "$state"' EXIT
+echo playing > "$state/status"
+echo Orbit > "$state/title"
+PHONARIS_DEMO="$state" PATH="$PWD/scripts/demo-bin:$PATH" "${CARGO_TARGET_DIR:-target}/debug/phonaris"
