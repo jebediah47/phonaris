@@ -10,3 +10,14 @@ Report which native targets were exercised. Keep credentials and Soloist runtime
 
 - [GPUI skill](.claude/skills/phonaris-gpui/SKILL.md) covers view updates, async requests and platform checks.
 - [Soloist skill](.claude/skills/phonaris-soloist/SKILL.md) covers CLI behavior, fixtures and error handling.
+
+## Code review
+
+Always delegate code review to a separate subagent that did not implement the change.
+After every implementation, use [requesting-code-review](.claude/skills/requesting-code-review/SKILL.md)
+to dispatch that reviewer before reporting completion. Give it the original requirements
+and the full change, including any uncommitted work.
+
+The reviewer must use [ponytail-review](.claude/skills/ponytail-review/SKILL.md)
+and report findings without editing files. The implementer addresses confirmed issues
+and reruns the relevant checks.
