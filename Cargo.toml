@@ -25,7 +25,7 @@ workspace = true
 
 [dependencies]
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["runtime_shaders", "wayland", "x11"] }
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 soloist = { path = "crates/soloist" }
 
 [profile.dev]
