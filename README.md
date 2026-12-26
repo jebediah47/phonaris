@@ -31,4 +31,4 @@ cargo test --locked -p soloist
 
 The check script runs formatting verification, Clippy with warnings denied, workspace tests and a native build. CI runs it on both architectures. Backend tests need no graphical session or account. Keep Cargo.lock under version control. Renovate uses the repository configuration in `renovate.json` to bump dependency ranges.
 
-The root package owns the GPUI window and interaction state. The independent `crates/soloist` library owns command execution, timeouts, errors and snapshot decoding. See [AGENTS.md](AGENTS.md) for the repository skills.
+The root package owns the GPUI window and interaction state. The independent `crates/soloist` library owns command execution, timeouts, errors and snapshot decoding. See [CLAUDE.md](CLAUDE.md) for the repository skills.
