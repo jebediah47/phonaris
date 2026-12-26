@@ -192,7 +192,7 @@ fn prebuilt_artwork_matches_gpui_svg_rendering() {
     use std::sync::Arc;
     let renderer = gpui::SvgRenderer::new(Arc::new(()));
     macro_rules! compare {
-        ($name:literal) => {{
+        ($name:literal, $color:literal, $alpha:literal) => {{
             let ready = render_image(include_bytes!(concat!(
                 env!("OUT_DIR"),
                 "/",
@@ -203,16 +203,26 @@ fn prebuilt_artwork_matches_gpui_svg_rendering() {
                 .render_single_frame(include_bytes!(concat!("../assets/", $name, ".svg")), 1.)
                 .expect("reference SVG");
             assert_eq!(ready.size(0), svg.size(0));
-            assert!(
-                ready.as_bytes(0) == svg.as_bytes(0),
-                "pixel mismatch in {}",
-                $name
-            );
+            let actual = ready.as_bytes(0).expect("prebuilt pixels");
+            let expected = svg.as_bytes(0).expect("GPUI pixels");
+            assert_eq!(actual.len(), expected.len());
+            for (i, (&a, &b)) in actual.iter().zip(expected).enumerate() {
+                let tolerance = if i % 4 == 3 { $alpha } else { $color };
+                assert!(
+                    a.abs_diff(b) <= tolerance,
+                    "{} byte {i}: expected {b}, got {a}",
+                    $name
+                );
+            }
         }};
     }
-    compare!("vintage-panel");
-    compare!("dial");
-    compare!("millennium-panel");
-    compare!("contemporary-logo");
-    compare!("vintage-key");
+    compare!("vintage-panel", 0, 0);
+    compare!("contemporary-logo", 0, 0);
+    compare!("vintage-key", 0, 0);
+
+    // resvg 0.51 and GPUI's 0.49 differ on Gaussian shadows. Bound RGB and alpha separately.
+    compare!("dial", 2, 0);
+    compare!("millennium-key", 2, 0);
+    compare!("millennium-panel", 1, 0);
+    compare!("vintage-pressed", 8, 1);
 }

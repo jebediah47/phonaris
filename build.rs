@@ -4,13 +4,15 @@ use std::{env, error::Error, fs, io::Write, path::PathBuf};
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=assets");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    let options = usvg::Options::default();
+    let resolvers = usvg::Resolvers::default();
     for entry in fs::read_dir("assets")? {
         let entry = entry?;
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "svg") {
             continue;
         }
-        let tree = usvg::Tree::from_data(&fs::read(&path)?, &usvg::Options::default())?;
+        let tree = usvg::Tree::from_data(&fs::read(&path)?, &options, &resolvers)?;
         // Match GPUI's 2× SVG sampling. All artwork has explicit layout bounds.
         let size = tree
             .size()
