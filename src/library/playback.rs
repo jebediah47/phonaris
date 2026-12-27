@@ -10,6 +10,15 @@ pub(crate) struct NowPlaying {
     pub position: Option<(usize, usize)>,
 }
 
+impl NowPlaying {
+    pub(super) fn refresh(&mut self) {
+        self.track = None;
+        if self.order.source.is_some() {
+            self.order = Default::default();
+        }
+    }
+}
+
 impl Player {
     pub(crate) fn update_now_playing(&mut self, cx: &mut Context<Self>) {
         let Screen::Player(state) = &self.screen else {
@@ -26,15 +35,13 @@ impl Player {
         let pending = self
             .library
             .started
-            .take_if(|order| order.source.as_ref() == context && order.position(track).is_some());
+            .take_if(|order| order.source.as_ref() == context && order.contains(track));
         let starting = pending.is_some();
         if let Some(order) = pending {
             now.order = order;
         }
         // Explicit URI queues (Liked Songs and shuffle) have no Spotify context.
-        let source = if context.is_none()
-            && now.order.source.is_none()
-            && now.order.position(track).is_some()
+        let source = if context.is_none() && now.order.source.is_none() && now.order.contains(track)
         {
             None
         } else {
@@ -48,6 +55,8 @@ impl Player {
                 source: source.cloned(),
                 ..Default::default()
             };
+        } else if !starting && now.track.is_some() && now.track.as_ref() != track {
+            now.order.follow(now.track.as_ref(), track);
         }
         now.track = track.cloned();
         now.lookup = None;
@@ -74,7 +83,7 @@ impl Player {
             return;
         };
         let source = source
-            .filter(|_| now.position.is_none() && !now.order.complete())
+            .filter(|_| !now.order.contains(Some(track)) && !now.order.complete())
             .cloned();
         let track = track.clone();
         now.lookup = Some(cx.spawn(async move |owner, cx| {
@@ -105,7 +114,7 @@ impl Player {
                     now.order.total = Some(total);
                     now.position = now.order.position(now.track.as_ref());
                     cx.notify();
-                    now.position.is_none() && !now.order.complete()
+                    !now.order.contains(now.track.as_ref()) && !now.order.complete()
                 });
                 if !matches!(more, Ok(true)) {
                     break;
@@ -113,4 +122,15 @@ impl Player {
             }
         }));
     }
+}
+
+#[test]
+fn refresh_keeps_the_source_of_an_explicit_queue() {
+    let mut now = NowPlaying::default();
+    now.order.total = Some(128);
+    now.refresh();
+    assert_eq!(now.order.total, Some(128));
+    now.order.source = Some(SpotifyUri::try_new("spotify:playlist:test").expect("source"));
+    now.refresh();
+    assert_eq!(now.order.total, None);
 }
