@@ -25,6 +25,9 @@ if [ "${1:-}" = --setup ]; then
 elif [ "${1:-}" = --returning ]; then
     touch "$state/setup" "$state/key"
 else
+    if [ "${1:-}" = --artwork ]; then
+        export PHONARIS_DEMO_ARTWORK=1
+    fi
     "$PHONARIS_DEMO_RECEIVER" &
     receiver=$!
     while [ ! -f "$state/pid" ]; do
@@ -33,3 +36,7 @@ else
     done
 fi
 PATH="$PWD/scripts/demo-bin:$PATH" "$target/phonaris"
+if [ "${1:-}" = --artwork ]; then
+    printf '\nRestarting Phonaris with the same demo artwork cache.\n'
+    PATH="$PWD/scripts/demo-bin:$PATH" "$target/phonaris"
+fi

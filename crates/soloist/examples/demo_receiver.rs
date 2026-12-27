@@ -9,12 +9,17 @@ use std::{
 };
 
 fn item(title: &str) -> Value {
-    json!({"uri":format!("spotify:track:{title}"),"decorations":{
-        "identity":{"name":title},
-        "visual_identity":{"cover":[
+    let covers = match title {
+        "Orbit" => json!([
             {"size":"small","url":"https://i.scdn.co/image/demoThumbnail"},
             {"size":"xlarge","url":"https://i.scdn.co/image/demoSoundings"}
-        ]},
+        ]),
+        "Daybreak" => json!([{"size":"xlarge","url":"https://i.scdn.co/image/demoDaybreak"}]),
+        _ => Value::Null,
+    };
+    json!({"uri":format!("spotify:track:{title}"),"decorations":{
+        "identity":{"name":title},
+        "visual_identity":{"cover":covers},
         "creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],
         "parent":{"entity":{"decorations":{"identity":{"name":"Soundings"}}}},
         "playback":{"duration_ms":360000}
@@ -23,7 +28,11 @@ fn item(title: &str) -> Value {
 
 fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut title = "Orbit";
-    let mut status = "playing";
+    let mut status = if env::var_os("PHONARIS_DEMO_ARTWORK").is_some() {
+        "paused"
+    } else {
+        "playing"
+    };
     let mut volume = 65;
     let mut position = 258000;
     let send = |ws: &mut WebSocket<TcpStream>, event: Value| {

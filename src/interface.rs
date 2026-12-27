@@ -30,12 +30,13 @@ pub enum Choice {
     Docs,
     Dim,
     Play(Control),
+    PlayPlaylist(usize, Control),
     Dashboard,
     PasteClient,
     LinkLibrary,
     UnlinkLibrary,
     CancelLogin,
-    Playlists(usize),
+    LoadPlaylists(usize),
     ClearCache,
     TvMode,
     Fullscreen,
@@ -218,7 +219,7 @@ impl Player {
             Choice::Request(a) => {
                 self.request(a, cx);
             }
-            Choice::Play(c) => {
+            Choice::Play(c) | Choice::PlayPlaylist(_, c) => {
                 self.navigate(Playing);
                 self.request(Action::Control(c), cx);
             }
@@ -233,10 +234,18 @@ impl Player {
             Choice::Dim => self.dim = !self.dim,
             Choice::Dashboard => cx.open_url("https://developer.spotify.com/dashboard"),
             Choice::PasteClient => self.library.paste(cx),
-            Choice::LinkLibrary => self.library.connect(self.tv_mode, cx),
+            Choice::LinkLibrary => {
+                self.playlist_scroll.set_offset(Default::default());
+                self.library.connect(self.tv_mode, cx);
+            }
             Choice::UnlinkLibrary => self.library.unlink(cx),
             Choice::CancelLogin => self.library.cancel(),
-            Choice::Playlists(offset) => self.library.fetch(offset, None, cx),
+            Choice::LoadPlaylists(offset) => {
+                if offset == 0 {
+                    self.playlist_scroll.set_offset(Default::default());
+                }
+                self.library.fetch(offset, None, cx);
+            }
             Choice::ClearCache => self.clear_cache(cx),
             Choice::TvMode => {
                 self.tv_mode = !self.tv_mode;
@@ -287,7 +296,12 @@ impl Player {
                 p.choose(item.clone(), w, cx)
             }))
     }
-    fn button(&self, label: &'static str, item: Choice, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub fn button(
+        &self,
+        label: &'static str,
+        item: Choice,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         let key = match t {
             Vintage => Some(artwork!("vintage-key")),
@@ -422,7 +436,18 @@ impl Player {
             _ => return,
         }
         if self.page != Playing {
-            self.choices.borrow()[self.cursor].1.scroll_to(w, cx);
+            let choices = self.choices.borrow();
+            let (choice, anchor) = &choices[self.cursor];
+            if let Choice::PlayPlaylist(index, _) = *choice {
+                self.playlist_scroll.scroll_to_item(index);
+                if index + 1 == self.library.items(&self.playlists).len()
+                    && self.library.message.is_none()
+                    && let Some(offset) = self.library.next_offset()
+                {
+                    self.library.fetch(offset, None, cx);
+                }
+            }
+            anchor.scroll_to(w, cx);
         }
     }
 
@@ -1049,7 +1074,7 @@ impl Player {
                 } else if library.busy.is_none() {
                     if library.linked {
                         actions = actions
-                            .child(self.button("Refresh playlists", Choice::Playlists(0), cx))
+                            .child(self.button("Refresh playlists", Choice::LoadPlaylists(0), cx))
                             .child(self.button("Unlink library", Choice::UnlinkLibrary, cx));
                     } else {
                         if !demo {
@@ -1210,6 +1235,7 @@ impl Render for Player {
                         .track_scroll(&self.scroll)
                         .size_full()
                         .overflow_y_scroll()
+                        .when(self.page == Home, |d| d.restrict_scroll_to_axis())
                         .child(content),
                 )
             }

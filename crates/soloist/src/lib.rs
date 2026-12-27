@@ -65,27 +65,23 @@ pub struct Track {
     pub album: Option<AlbumName>,
     pub duration_ms: Option<DurationMs>,
     pub cover: Option<CoverUrl>,
+    thumbnail: Option<CoverUrl>,
     uri: Option<SpotifyUri>,
 }
 
 impl CoverUrl {
-    fn best(images: &serde_json::Value) -> Option<Self> {
-        images
-            .as_array()?
-            .iter()
-            .filter_map(|image| {
-                let url = Self::deserialize(&image["url"]).ok()?;
-                let rank = match image["size"].as_str() {
-                    Some("xlarge") => 4,
-                    Some("large") => 3,
-                    Some("default") => 2,
-                    Some("small") => 1,
-                    _ => 0,
-                };
-                Some((rank, url))
-            })
-            .max_by_key(|(rank, _)| *rank)
-            .map(|(_, url)| url)
+    fn ranked(images: &serde_json::Value) -> impl Iterator<Item = (u8, Self)> + Clone + '_ {
+        images.as_array().into_iter().flatten().filter_map(|image| {
+            let url = Self::deserialize(&image["url"]).ok()?;
+            let rank = match image["size"].as_str() {
+                Some("xlarge") => 4,
+                Some("large") => 3,
+                Some("default") => 2,
+                Some("small") => 1,
+                _ => 0,
+            };
+            Some((rank, url))
+        })
     }
 
     pub async fn download(&self) -> Result<Vec<u8>, Error> {
@@ -111,6 +107,11 @@ impl Track {
     pub fn same_item(&self, other: &Self) -> bool {
         self.uri.is_some() && self.uri == other.uri
     }
+
+    pub fn thumbnail(&self) -> Option<&CoverUrl> {
+        self.thumbnail.as_ref().or(self.cover.as_ref())
+    }
+
     fn is_playlist(&self) -> bool {
         self.uri
             .as_ref()
@@ -132,6 +133,12 @@ impl TryFrom<serde_json::Value> for Track {
         // A missing or invalid decoration affects only that field.
 
         let data = &item["decorations"];
+        let covers = [
+            &data["parent"]["entity"]["decorations"]["visual_identity"]["cover"],
+            &data["visual_identity"]["cover"],
+        ]
+        .into_iter()
+        .flat_map(CoverUrl::ranked);
         let artists = data["creators"]
             .as_array()
             .into_iter()
@@ -142,9 +149,14 @@ impl TryFrom<serde_json::Value> for Track {
             .map(ArtistName::into_inner)
             .collect::<Vec<_>>();
         Ok(Self {
-            cover: CoverUrl::best(&data["visual_identity"]["cover"]).or_else(|| {
-                CoverUrl::best(&data["parent"]["entity"]["decorations"]["visual_identity"]["cover"])
-            }),
+            cover: covers
+                .clone()
+                .max_by_key(|(rank, _)| *rank)
+                .map(|(_, url)| url),
+            thumbnail: covers
+                .filter(|(rank, _)| *rank == 1)
+                .map(|(_, url)| url)
+                .last(),
             title: TrackTitle::deserialize(&data["identity"]["name"]).ok(),
             artist: ArtistName::try_new(artists.join(", ")).ok(),
             album: AlbumName::deserialize(

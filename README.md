@@ -32,6 +32,8 @@ Start the demo from the repository root.
 
 Press **Space** to pause or resume. Click the dial to seek, or open the queue with **Q** and press **Enter** on a track to play it. To try the welcome and pairing screens, launch `./scripts/demo --setup` and enter a dummy word as the key.
 
+Run `./scripts/demo --artwork` to open Home and log artwork fetches and disk hits. Swipe through the playlist shelf, open Now Playing, and return Home. Quit Phonaris to restart with the same demo cache.
+
 ## Connect Spotify
 
 1. Run `cargo run --locked` from the repository root. Phonaris connects to an existing Soloist receiver or guides you through setup. Choose **Install Soloist** if prompted.
@@ -41,7 +43,7 @@ Press **Space** to pause or resume. Click the dial to seek, or open the queue wi
 <details>
 <summary><strong>Browse your saved playlists on Phonaris</strong></summary>
 
-Home shows recently played tracks and playlists. To browse your saved playlists too, link your Spotify library once.
+Home shows recently played tracks and playlists. Swipe horizontally or move focus along the playlist shelf to browse. To browse your saved playlists too, link your Spotify library once.
 
 1. Create a Web API app and register `http://127.0.0.1:8888/callback` as its redirect URI. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 2. Copy the app’s **Client ID**, press **H** in Phonaris, and choose **Link library → Paste client ID**.
@@ -65,6 +67,8 @@ Phonaris opens in widescreen TV mode. Use the arrow keys or **Tab** to move, **E
 | **M** | Switch between the compact and mini players with TV mode off |
 
 Open **Settings → Audio** to adjust receiver volume and see the stream quality Soloist reports. To change playback quality, select Phonaris in Spotify’s devices menu and choose **Change quality settings**.
+
+**Settings → Storage → Clear cache** removes cached artwork. Phonaris starts cover requests as images enter the visible window and uses the highest available Soloist resolution for Now Playing. Covers are reused for up to 24 hours, with a 128 MiB disk cache.
 
 ## Development
 

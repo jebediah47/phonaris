@@ -6,7 +6,7 @@ const KEYCHAIN: &str = "Unlock your system keychain to use the playlist library.
 
 #[derive(Default)]
 pub struct Library {
-    pub page: Option<Playlists>,
+    pub playlists: Option<Playlists>,
     pub linked: bool,
     pub message: Option<&'static str>,
     pub waiting: bool,
@@ -21,7 +21,25 @@ fn demo() -> bool {
 
 impl Library {
     pub fn items<'a>(&'a self, recent: &'a [Track]) -> &'a [Track] {
-        self.page.as_ref().map_or(recent, |page| &page.items)
+        self.playlists.as_ref().map_or(recent, |list| &list.items)
+    }
+
+    pub fn next_offset(&self) -> Option<usize> {
+        self.playlists.as_ref().and_then(|list| {
+            (list.more && self.busy.is_none()).then_some(list.offset + spotify::LIMIT)
+        })
+    }
+
+    fn store(&mut self, mut page: Playlists) {
+        if page.offset > 0
+            && let Some(list) = &mut self.playlists
+        {
+            list.items.append(&mut page.items);
+            list.offset = page.offset;
+            list.more = page.more;
+        } else {
+            self.playlists = Some(page);
+        }
     }
 
     pub fn new() -> Self {
@@ -52,7 +70,7 @@ impl Library {
         }
         if demo() {
             self.linked = true;
-            self.page = Some(spotify::demo(0));
+            self.store(spotify::demo(0));
             return;
         }
         let Some(client) = self.client.clone() else {
@@ -113,7 +131,13 @@ impl Library {
             return;
         }
         if demo() {
-            self.page = Some(spotify::demo(offset));
+            self.busy = Some(cx.spawn(async move |owner, cx| {
+                let _ = owner.update(cx, |p, cx| {
+                    p.library.busy = None;
+                    p.store_playlists(spotify::demo(offset));
+                    cx.notify();
+                });
+            }));
             return;
         }
         if !self.waiting {
@@ -172,27 +196,81 @@ impl Library {
                 let _ = preferences::write("library-linked", "");
             }
             let _ = this.update(cx, |p, cx| {
-                let library = &mut p.library;
-                library.waiting = false;
-                library.busy = None;
+                p.library.waiting = false;
+                p.library.busy = None;
                 match result {
                     Ok((tokens, page)) => {
-                        library.page = Some(page);
-                        library.access = Some(tokens);
-                        library.message = None;
+                        p.store_playlists(page);
+                        p.library.access = Some(tokens);
                         if signing_in && p.page == Page::Library {
                             p.navigate(Page::Home);
                         }
                     }
                     Err(e) => {
                         if e == spotify::EXPIRED {
-                            *library = Self::default();
+                            p.library = Self::default();
                         }
-                        library.message = Some(e);
+                        p.library.message = Some(e);
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+}
+
+impl Player {
+    fn store_playlists(&mut self, page: Playlists) {
+        let choices = self.choices.get_mut();
+        if self.page == Page::Home
+            && let Some(library_button) = choices
+                .iter()
+                .position(|(choice, _)| matches!(choice, Choice::Go(Page::Library)))
+        {
+            let shelf_len = choices[library_button + 1..]
+                .iter()
+                .take_while(|(choice, _)| matches!(choice, Choice::PlayPlaylist(..)))
+                .count();
+            if self.cursor > library_button + shelf_len {
+                self.cursor += page.items.len();
+                if page.offset == 0 {
+                    self.cursor -= shelf_len;
+                }
+            }
+        }
+        self.library.store(page);
+        self.library.message = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_more_keeps_the_existing_playlist_shelf_in_order() {
+        let mut library = Library::default();
+        library.store(spotify::demo(0));
+        assert_eq!(library.next_offset(), Some(spotify::LIMIT));
+
+        library.store(spotify::demo(spotify::LIMIT));
+        let titles: Vec<_> = library
+            .items(&[])
+            .iter()
+            .filter_map(|track| track.title.as_ref().map(|title| title.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Night Drive",
+                "Daylight",
+                "On Repeat",
+                "Piano",
+                "Quiet Hours",
+                "After Dark",
+                "Sunday"
+            ]
+        );
+        assert_eq!(library.next_offset(), None);
     }
 }

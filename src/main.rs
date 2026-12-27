@@ -7,6 +7,8 @@ mod spotify;
 use interface::{Choice, Page};
 use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 mod player;
 mod preferences;
@@ -51,6 +53,7 @@ struct Player {
     bar: gpui::Entity<Progress>,
     window_visible: bool,
     scroll: gpui::ScrollHandle,
+    playlist_scroll: gpui::ScrollHandle,
     theme: Theme,
     tv_mode: bool,
     queue_focus: Option<usize>,
@@ -68,7 +71,8 @@ struct Player {
     cache: Arc<artwork::Cache>,
     clearing: bool,
     cache_message: Option<&'static str>,
-    covers: std::collections::HashMap<CoverUrl, artwork::Cover>,
+    covers: HashMap<CoverUrl, artwork::Cover>,
+    visible_covers: Rc<RefCell<HashSet<CoverUrl>>>,
     requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
     key: Option<ApiKey>,
@@ -332,6 +336,7 @@ fn main() {
                     let scroll = gpui::ScrollHandle::new();
                     let mut player = Player {
                         scroll,
+                        playlist_scroll: Default::default(),
                         focus,
                         bar: cx.new(|_| Progress::default()),
                         window_visible: window.is_visible(),
@@ -353,6 +358,7 @@ fn main() {
                         clearing: false,
                         cache_message: None,
                         covers: Default::default(),
+                        visible_covers: Default::default(),
                         requests,
                         screen: Screen::Checking,
                         key: None,
