@@ -214,7 +214,6 @@ impl Player {
                                 cx.notify()
                             })),
                     )
-                    .child(self.cover(state.track.cover.as_ref(), 36., cx.weak_entity()))
                     .child(
                         div()
                             .flex_1()

@@ -566,6 +566,20 @@ impl Player {
                 })
                 .when(!big, |d| d.flex_wrap())
                 .gap_2()
+                .when(big, |d| {
+                    d.child(
+                        self.target(Choice::OpenLikedSongs, cx)
+                            .flex_none()
+                            .flex_col()
+                            .items_start()
+                            .gap_2()
+                            .p_1()
+                            .child(photo!("liked-songs").size(px(side)).flex_shrink_0())
+                            .child(
+                                text(if t == Millennium { 13. } else { 16. }).child("Liked Songs"),
+                            ),
+                    )
+                })
                 .children(tracks.iter().enumerate().filter_map(|(index, track)| {
                     let play = track.play()?;
                     let choice = if big {
@@ -627,7 +641,6 @@ impl Player {
                     },
                 )
         };
-        let linked = self.library.playlists.is_some();
         let playlists = self.library.items(&self.playlists);
         let body = col()
             .gap_2()
@@ -645,10 +658,10 @@ impl Player {
                     .justify_between()
                     .flex_wrap()
                     .child(t.heading(
-                        if linked {
+                        if self.library.linked {
                             "Your playlists"
                         } else {
-                            "Recent playlists"
+                            "Playlists"
                         },
                         w * 0.56,
                         30. * zoom,
@@ -666,16 +679,7 @@ impl Player {
                             })),
                     ),
             )
-            .when(playlists.is_empty() && next_offset.is_none(), |d| {
-                d.child(text(16.).child(if linked {
-                    "No playlists in your library."
-                } else {
-                    "Link your library or play a playlist through Spotify Connect."
-                }))
-            })
-            .when(!playlists.is_empty() || next_offset.is_some(), |d| {
-                d.child(shelf(playlists, true, cx))
-            })
+            .child(shelf(playlists, true, cx))
             .child(t.heading("Recently played", w * 0.7, 23. * zoom))
             .when(self.recent.is_empty(), |d| {
                 d.child(text(16.).child("Choose Phonaris in Spotify to start listening."))

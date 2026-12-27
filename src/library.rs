@@ -231,15 +231,15 @@ impl Player {
     fn store_playlists(&mut self, page: Playlists) {
         let choices = self.choices.get_mut();
         if self.page == Page::Home
-            && let Some(library_button) = choices
+            && let Some(liked_songs) = choices
                 .iter()
-                .position(|(choice, _)| matches!(choice, Choice::Go(Page::Library)))
+                .position(|(choice, _)| matches!(choice, Choice::OpenLikedSongs))
         {
-            let shelf_len = choices[library_button + 1..]
+            let shelf_len = choices[liked_songs + 1..]
                 .iter()
                 .take_while(|(choice, _)| matches!(choice, Choice::OpenPlaylist(..)))
                 .count();
-            if self.cursor > library_button + shelf_len {
+            if self.cursor > liked_songs + shelf_len {
                 self.cursor += page.items.len();
                 if page.offset == 0 {
                     self.cursor -= shelf_len;
