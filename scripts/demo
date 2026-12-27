@@ -13,6 +13,10 @@ cleanup() {
         wait "$receiver" 2>/dev/null || true
     fi
     rm -f "$state/theme" "$state/tv-mode" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
+    if [ -d "$state/covers" ]; then
+        rm -f "$state/covers/"*.cover
+        rmdir "$state/covers"
+    fi
     rmdir "$state"
 }
 trap cleanup EXIT
