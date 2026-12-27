@@ -13,7 +13,7 @@ Phonaris turns a Mac or Linux computer connected to a TV into a hi-fi receiver f
 | ![Contemporary player with a mint playhead](assets/modern-preview.jpg) | ![Vintage player with an amber tuning scale](assets/vintage-preview.jpg) | ![Millennium player with a blue digital display](assets/millennium-preview.jpg) |
 | A mint playhead glides along a fine ruler on charcoal. | A red needle marks the time on a backlit dial above beveled transport keys. | A segmented clock and an ice-blue progress bar light up the dark display. |
 
-Press **T** to try all three. Your choice carries through the player, queue and library, and Phonaris remembers it the next time you listen.
+Press **T** to open **Settings → Appearance**. Select a theme to apply it immediately while staying in Settings. Phonaris remembers your selection.
 
 ## Try the demo
 
@@ -59,14 +59,14 @@ Anyone using this receiver can browse the linked playlists. Spotify limits track
 
 ## Player controls
 
-Phonaris opens in a widescreen window. Use the arrow keys or **Tab** to move, **Enter** to select, and **Esc** to go back. Open **Settings → Display → Full screen** to fill the TV.
+Phonaris opens in a widescreen window. Use the arrow keys or **Tab** to move, **Enter** to select, and **Esc** to go back. In Settings, **Up** and **Down** browse categories, **Right** enters their controls, and **Left** returns to the category list. Turn on **Settings → Display → Full screen** to fill the TV.
 
 | Key | Action |
 | --- | --- |
-| **Space** | Play or pause |
+| **Space** | Play or pause outside Settings, select the focused control in Settings |
 | **H** | Open Home |
 | **Q** | Open the queue |
-| **T** | Change the hi-fi theme |
+| **T** | Open Appearance settings |
 | **S** | Open Settings |
 
 Open **Settings → Audio** to adjust receiver volume and see the stream quality Soloist reports. To change playback quality, select Phonaris in Spotify’s devices menu and choose **Change quality settings**.

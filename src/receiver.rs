@@ -283,7 +283,7 @@ impl Player {
         );
         let keys = self.keys(s, unit, cx);
         let settings = self
-            .target(Choice::Go(Settings), cx)
+            .target(Choice::Go(Page::SETTINGS), cx)
             .child(text((46. * u).max(25.)).child("⚙"));
         let home = self
             .target(Choice::Go(Home), cx)
@@ -615,7 +615,7 @@ impl Player {
                     .justify_between()
                     .child(t.logo().w(rems(10.)).h(rems(1.8)))
                     .child(
-                        self.target(Choice::Go(Settings), cx)
+                        self.target(Choice::Go(Page::SETTINGS), cx)
                             .child(text(28.).child("⚙")),
                     ),
             )

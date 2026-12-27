@@ -264,13 +264,6 @@ impl Theme {
             Millennium => photo!("millennium-welcome"),
         }
     }
-    pub fn device(self) -> Img {
-        match self {
-            Contemporary => photo!("contemporary-device"),
-            Vintage => photo!("vintage-device"),
-            Millennium => photo!("millennium-device"),
-        }
-    }
     pub fn key_icon(self) -> Img {
         match self {
             Contemporary => artwork!("contemporary-key-icon"),
