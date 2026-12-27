@@ -574,7 +574,7 @@ impl Player {
                             .items_start()
                             .gap_2()
                             .p_1()
-                            .child(photo!("liked-songs").size(px(side)).flex_shrink_0())
+                            .child(t.liked_songs().h(px(side)).flex_shrink_0())
                             .child(
                                 text(if t == Millennium { 13. } else { 16. }).child("Liked Songs"),
                             ),
