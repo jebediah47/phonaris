@@ -42,6 +42,9 @@ pub enum Choice {
     ShufflePlaylist,
     RetryPlaylist,
     PlaylistSearch(playlist::SearchAction),
+    EditDeviceName,
+    SaveDeviceName,
+    CancelDeviceName,
     PasteClient,
     LinkLibrary,
     UnlinkLibrary,
@@ -148,6 +151,7 @@ impl Player {
     }
 
     pub fn navigate(&mut self, page: Page) {
+        self.receiver_name_edit = None;
         if matches!(page, Settings(_)) && !matches!(self.page, Settings(_)) {
             self.settings_return = match self.page {
                 Setup => Setup,
@@ -225,6 +229,9 @@ impl Player {
             Choice::ShufflePlaylist => self.shuffle_playlist(cx),
             Choice::RetryPlaylist => self.load_playlist(cx),
             Choice::PlaylistSearch(action) => self.update_playlist_search(action),
+            Choice::EditDeviceName => self.edit_device_name(),
+            Choice::SaveDeviceName => self.save_device_name(cx),
+            Choice::CancelDeviceName => self.cancel_device_name(),
             Choice::Queue => {
                 if let Screen::Player(s) = &self.screen {
                     self.show_queue(s.index, cx);
@@ -366,6 +373,9 @@ impl Player {
         cx.notify();
         let k = &e.keystroke;
         let key = k.key.as_str();
+        if self.handle_device_name_key(e, cx) {
+            return;
+        }
         if self.page == Playlist && self.handle_playlist_search_key(k, w) {
             return;
         }
@@ -858,7 +868,7 @@ impl Player {
                             "Open Spotify on the same network and choose {} in Devices.",
                             self.receiver_name
                                 .as_ref()
-                                .map_or("Phonaris", |name| name.advertised.as_str())
+                                .map_or("Phonaris", preferences::ReceiverName::advertised)
                         )
                     } else {
                         "Choose your Soloist receiver in Spotify’s devices menu.".to_owned()

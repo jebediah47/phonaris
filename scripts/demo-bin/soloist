@@ -1,15 +1,17 @@
 #!/bin/sh
 set -eu
 cd "${PHONARIS_DEMO:?Run scripts/demo}"
-case "$*" in
+case "${1:-}" in
     setup-api-key)
         IFS= read -r key
         [ -n "$key" ] || exit 1
         touch key ;;
-    "--device-name Phonaris --ws 127.0.0.1:0")
+    --device-name)
+        [ "$#" -eq 4 ] && [ "$3" = --ws ] && [ "$4" = 127.0.0.1:0 ] || exit 1
         [ -f key ] || exit 1
-        exec "$PHONARIS_DEMO_RECEIVER" ;;
-    "ctl status")
+        exec "$PHONARIS_DEMO_RECEIVER" "$2" ;;
+    ctl)
+        [ "${2:-}" = status ] || exit 1
         [ -f pid ] && kill -0 "$(cat pid)" 2>/dev/null || exit 2 ;;
     *) exit 1 ;;
 esac

@@ -47,7 +47,9 @@ Run `./scripts/demo --artwork` to open Home and log artwork fetches and disk hit
 
 1. Open Phonaris or run `cargo run --locked` from the repository root for a source build. Phonaris connects to an existing Soloist receiver or guides you through setup. Choose **Install Soloist** if prompted.
 2. Scan the setup QR code and generate a Soloist key with your Spotify Premium account. On the computer running Phonaris, choose **Paste key**, then **Save and start**. [Soloist dashboard](https://developer.spotify.com/dashboard/soloist)
-3. Open Spotify on the same network, play a track, and choose the **Phonaris** device name shown during setup. The name includes a suffix unique to this installation. The player shows the current track and artwork.
+3. Open Spotify on the same network, play a track, and choose the device name shown during setup. The default name includes a short suffix. The player shows the current track and artwork.
+
+Open **Settings → Connection → Device name → Rename** to choose a different name. Saving restarts the receiver. Select the new name in Spotify’s Devices menu to resume playback.
 
 <details>
 <summary><strong>Browse your saved playlists on Phonaris</strong></summary>

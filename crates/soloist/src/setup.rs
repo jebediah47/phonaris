@@ -181,6 +181,15 @@ impl Session {
         Ok(())
     }
 
+    pub async fn rename(&mut self, name: String) -> Result<Playback, Error> {
+        if !self.owns_receiver() {
+            return Err(Error::Running);
+        }
+        self.device_name = Some(name);
+        self.stop_owned().await?;
+        self.start(None).await
+    }
+
     pub fn owns_receiver(&self) -> bool {
         self.child.is_some()
     }

@@ -46,6 +46,7 @@ enum Action {
     Paste,
     Save,
     Start,
+    Rename(String),
     ChangeKey,
     Control(Control),
 }
@@ -62,6 +63,7 @@ struct Player {
     playlist_view: Option<playlist::PlaylistView>,
     playlist_playback: Option<gpui::Task<()>>,
     receiver_name: Option<preferences::ReceiverName>,
+    receiver_name_edit: Option<String>,
     theme: Theme,
     on_screen_keyboard: bool,
     queue_focus: Option<usize>,
@@ -129,6 +131,7 @@ impl Player {
             Action::Install => "Downloading Soloist…",
             Action::Save => "Saving key and starting Soloist…",
             Action::Start => "Connecting to Soloist…",
+            Action::Rename(_) => "Restarting the Spotify receiver…",
             Action::ChangeKey => "Stopping the Phonaris receiver…",
             Action::Check | Action::Control(_) => "Checking playback…",
         };
@@ -150,6 +153,7 @@ impl Player {
             Action::ChangeKey => return session.stop_owned().await.map(|_| Screen::Key),
             Action::Save => session.start(key).await?,
             Action::Start => session.start(None).await?,
+            Action::Rename(name) => session.rename(name).await?,
             Action::Check => session.playback(None).await?,
             Action::Control(control) => session.playback(Some(control)).await?,
             Action::Paste => unreachable!(),
@@ -292,6 +296,7 @@ impl Player {
             }
 
             self.key = None;
+            self.receiver_name_edit = None;
             self.queue_focus = None;
             self.page = if checking && matches!(self.screen, Screen::Install | Screen::Key) {
                 Page::Welcome
@@ -354,7 +359,9 @@ fn main() {
                     let receiver_name = preferences::receiver_name();
                     Player::listen(
                         receiver,
-                        receiver_name.as_ref().map(|name| name.advertised.clone()),
+                        receiver_name
+                            .as_ref()
+                            .map(|name| name.advertised().to_owned()),
                         cx,
                     );
                     let scroll = gpui::ScrollHandle::new();
@@ -364,6 +371,7 @@ fn main() {
                         playlist_view: None,
                         playlist_playback: None,
                         receiver_name,
+                        receiver_name_edit: None,
                         motion: Default::default(),
                         focus,
                         bar: cx.new(|_| Progress::default()),

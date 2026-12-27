@@ -37,7 +37,11 @@ fn item(key: &str) -> Value {
     }})
 }
 
-fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn serve(
+    mut ws: WebSocket<TcpStream>,
+    pair: bool,
+    name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut title = "Orbit";
     let mut status = if env::var_os("PHONARIS_DEMO_ARTWORK").is_some() {
         "paused"
@@ -55,7 +59,7 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
     }
     send(
         &mut ws,
-        json!({"type":"auth_state","logged_in":true,"is_active":true,"device_name":"Phonaris Demo"}),
+        json!({"type":"auth_state","logged_in":true,"is_active":true,"device_name":name}),
     )?;
     loop {
         let quality = if title == "Orbit" {
@@ -126,6 +130,7 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
 }
 
 fn main() -> std::io::Result<()> {
+    let name = env::args().nth(1).unwrap_or_else(|| "Phonaris Demo".into());
     env::set_current_dir(env::var_os("PHONARIS_DEMO").expect("use scripts/demo"))?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     fs::write("ws.addr", "127.0.0.1")?;
@@ -134,7 +139,7 @@ fn main() -> std::io::Result<()> {
     let mut pair = fs::exists("setup")?;
     for stream in listener.incoming() {
         if let Ok(ws) = accept(stream?) {
-            let _ = serve(ws, pair);
+            let _ = serve(ws, pair, &name);
             pair = false;
         }
     }
