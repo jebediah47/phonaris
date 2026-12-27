@@ -17,6 +17,7 @@ pub enum Page {
     Connection,
     About,
     Storage,
+    Library,
 }
 use Page::*;
 #[derive(Clone)]
@@ -29,6 +30,12 @@ pub enum Choice {
     Docs,
     Dim,
     Play(Control),
+    Dashboard,
+    PasteClient,
+    LinkLibrary,
+    UnlinkLibrary,
+    CancelLogin,
+    Playlists(usize),
     ClearCache,
     TvMode,
     Fullscreen,
@@ -194,6 +201,7 @@ impl Player {
                             Welcome
                         }
                         Settings if !connected => Setup,
+                        Library => Home,
                         Appearance | Audio | Display | Connection | About | Storage => Settings,
                         Playing if widescreen(self.tv_mode, window.viewport_size()) => Home,
                         Welcome => Welcome,
@@ -223,6 +231,12 @@ impl Player {
                 cx.open_url("https://developer.spotify.com/personal/documentation/soloist")
             }
             Choice::Dim => self.dim = !self.dim,
+            Choice::Dashboard => cx.open_url("https://developer.spotify.com/dashboard"),
+            Choice::PasteClient => self.library.paste(cx),
+            Choice::LinkLibrary => self.library.connect(self.tv_mode, cx),
+            Choice::UnlinkLibrary => self.library.unlink(cx),
+            Choice::CancelLogin => self.library.cancel(),
+            Choice::Playlists(offset) => self.library.fetch(offset, None, cx),
             Choice::ClearCache => self.clear_cache(cx),
             Choice::TvMode => {
                 self.tv_mode = !self.tv_mode;
@@ -1016,6 +1030,59 @@ impl Player {
                     );
                 "Display"
             }
+            Library => {
+                let library = &self.library;
+                let demo = std::env::var_os("PHONARIS_DEMO").is_some();
+                if library.linked {
+                    content = content
+                        .child(text(22.).child("Spotify library linked"))
+                        .child(t.hint().child("Anyone using this receiver can browse these playlists. Unlink to remove playlist access from this device."));
+                } else if !demo {
+                    content = content
+                        .child(t.hint().child("Soloist handles playback. To see your full library, create a Spotify Web API app and add this redirect URI."))
+                        .child(text(20.).font_family(t.style().clock).text_color(rgb(style.active)).child("http://127.0.0.1:8888/callback"))
+                        .child(t.hint().child("Paste the app’s Client ID here. Keep the client secret private. Approve access on this computer using the same account as Spotify Connect."));
+                }
+                let mut actions = row().gap_3().flex_wrap();
+                if library.waiting {
+                    actions = actions.child(self.button("Cancel sign-in", Choice::CancelLogin, cx));
+                } else if library.busy.is_none() {
+                    if library.linked {
+                        actions = actions
+                            .child(self.button("Refresh playlists", Choice::Playlists(0), cx))
+                            .child(self.button("Unlink library", Choice::UnlinkLibrary, cx));
+                    } else {
+                        if !demo {
+                            actions = actions.child(self.button(
+                                "Paste client ID",
+                                Choice::PasteClient,
+                                cx,
+                            ));
+                        }
+                        if demo || library.client.is_some() {
+                            let label = if demo {
+                                "Link demo library"
+                            } else if self.tv_mode {
+                                "Copy sign-in link"
+                            } else {
+                                "Sign in with Spotify"
+                            };
+                            actions = actions.child(self.primary(label, Choice::LinkLibrary, cx));
+                        }
+                        if !demo && !self.tv_mode {
+                            actions = actions.child(self.button(
+                                "Spotify Dashboard ↗",
+                                Choice::Dashboard,
+                                cx,
+                            ));
+                        }
+                    }
+                }
+                content = content
+                    .child(actions)
+                    .when_some(library.message, |d, msg| d.child(t.hint().child(msg)));
+                "Playlist library"
+            }
             Connection => {
                 content = content
                     .child(
@@ -1031,6 +1098,8 @@ impl Player {
                     .child(
                         row()
                             .gap_3()
+                            .flex_wrap()
+                            .child(self.button("Playlist library", Choice::Go(Library), cx))
                             .child(self.button("Refresh", Choice::Request(Action::Check), cx))
                             .when(self.owned, |d| {
                                 d.child(self.button(

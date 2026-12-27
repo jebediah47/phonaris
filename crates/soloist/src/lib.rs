@@ -98,6 +98,16 @@ impl CoverUrl {
 }
 
 impl Track {
+    pub fn playlist(uri: SpotifyUri, title: TrackTitle, cover: Option<CoverUrl>) -> Option<Self> {
+        let item = Self {
+            uri: Some(uri),
+            title: Some(title),
+            cover,
+            ..Self::default()
+        };
+        item.is_playlist().then_some(item)
+    }
+
     pub fn same_item(&self, other: &Self) -> bool {
         self.uri.is_some() && self.uri == other.uri
     }

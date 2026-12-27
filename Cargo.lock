@@ -3798,13 +3798,17 @@ dependencies = [
  "base64",
  "dirs",
  "futures-lite",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "image",
  "resvg 0.51.0",
+ "serde_json",
  "sha2",
+ "smol",
  "soloist",
  "tempfile",
+ "url",
 ]
 
 [[package]]
