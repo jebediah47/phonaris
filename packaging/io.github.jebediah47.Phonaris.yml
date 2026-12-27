@@ -25,6 +25,8 @@ modules:
       - cargo build --release --frozen
       - install -Dm755 target/release/phonaris /app/bin/phonaris
       - install -Dm644 -t /app/share/applications packaging/io.github.jebediah47.Phonaris.desktop
+      - install -Dm644 packaging/Phonaris-48.png /app/share/icons/hicolor/48x48/apps/io.github.jebediah47.Phonaris.png
+      - install -Dm644 packaging/Phonaris-128.png /app/share/icons/hicolor/128x128/apps/io.github.jebediah47.Phonaris.png
       - install -Dm644 packaging/Phonaris.png /app/share/icons/hicolor/512x512/apps/io.github.jebediah47.Phonaris.png
       - install -Dm644 -t /app/share/licenses/phonaris assets/fonts/*-OFL.txt
     sources:
