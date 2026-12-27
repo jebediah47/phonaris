@@ -224,6 +224,14 @@ macro_rules! photo {
 pub(crate) use photo;
 
 impl Theme {
+    pub fn liked_indicator(self) -> Img {
+        match self {
+            Contemporary => artwork!("contemporary-liked"),
+            Vintage => artwork!("vintage-liked"),
+            Millennium => artwork!("millennium-liked"),
+        }
+    }
+
     pub fn liked_songs(self) -> Img {
         match self {
             Contemporary => photo!("contemporary-liked-songs"),

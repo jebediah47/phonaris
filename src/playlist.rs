@@ -82,6 +82,12 @@ impl Default for PlaylistTracks {
 }
 
 impl PlaylistTracks {
+    pub fn contains(&self, track: &Track) -> bool {
+        track
+            .uri()
+            .is_some_and(|uri| self.items.iter().any(|item| item.uri.as_ref() == Some(uri)))
+    }
+
     fn reopen(&mut self, now: Instant) {
         if self.loading.is_some() {
             return;
@@ -330,7 +336,7 @@ impl Player {
                                 tracks.next = needs_refresh.then_some(0);
                                 tracks.first_page_loaded = Instant::now().checked_sub(age);
                                 tracks.cached_complete = Some(snapshot.complete);
-                                if visible {
+                                if visible || liked {
                                     cx.notify();
                                 }
                                 visible
@@ -402,7 +408,7 @@ impl Player {
                             let visible = search.is_some();
                             tracks.store_page(page_offset, items, next, search);
                             tracks.total = total;
-                            if visible {
+                            if visible || liked {
                                 cx.notify();
                             }
                             (visible, save_page.then(|| tracks.items.clone()))
@@ -776,4 +782,15 @@ mod tests {
         assert!(search.results.is_empty());
         assert_eq!(tracks.items.len(), 2);
     }
+}
+
+#[test]
+fn liked_status_requires_a_matching_track_uri() {
+    let (items, next) = spotify::demo_items(0);
+    let mut tracks = PlaylistTracks::default();
+    tracks.store_page(0, items, next, None);
+    let track = |id| Track::try_from(serde_json::json!({"uri":id})).expect("track");
+    assert!(tracks.contains(&track("spotify:track:Orbit")));
+    assert!(!tracks.contains(&track("spotify:track:Other")));
+    assert!(!tracks.contains(&Track::default()));
 }
