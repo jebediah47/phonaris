@@ -1,8 +1,10 @@
 mod display;
 mod interface;
+mod receiver;
 use interface::{Choice, Page};
-use soloist::Track;
+use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
+use std::sync::Arc;
 mod player;
 mod theme;
 use futures_lite::future;
@@ -51,6 +53,9 @@ struct Player {
     choices: RefCell<Vec<(Choice, gpui::ScrollAnchor)>>,
     dim: bool,
     last_input: std::time::Instant,
+    playlists: Vec<Track>,
+    recent: Vec<Track>,
+    covers: std::collections::HashMap<CoverUrl, Option<Arc<gpui::RenderImage>>>,
     requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
     key: Option<ApiKey>,
@@ -188,6 +193,7 @@ impl Player {
                 if this
                     .update(cx, |player, cx| {
                         player.apply_update(requested, owned, result);
+                        player.load_art(cx);
                         cx.notify();
                     })
                     .is_err()
@@ -230,11 +236,18 @@ impl Player {
             }
         };
 
-        if matches!(self.screen, Screen::Player(_)) {
+        if let Screen::Player(state) = &self.screen {
             if entering {
-                self.navigate(Page::Playing);
+                self.navigate(if state.status == PlaybackStatus::Playing {
+                    Page::Playing
+                } else {
+                    Page::Home
+                });
             }
         } else {
+            self.recent.clear();
+            self.playlists.clear();
+
             self.key = None;
             self.queue_focus = None;
             self.page = if checking && matches!(self.screen, Screen::Install | Screen::Key) {
@@ -243,6 +256,66 @@ impl Player {
                 Page::Setup
             };
             self.cursor = 0;
+        }
+    }
+
+    fn load_art(&mut self, cx: &mut Context<Self>) {
+        let Screen::Player(state) = &self.screen else {
+            for image in self.covers.drain().filter_map(|(_, i)| i) {
+                cx.drop_image(image, None)
+            }
+            return;
+        };
+        for (history, item) in [
+            (&mut self.recent, Some(&state.track)),
+            (&mut self.playlists, state.playlist.as_ref()),
+        ] {
+            if let Some(item) = item.filter(|t| t.play().is_some() && t.title.is_some()) {
+                history.retain(|t| !t.same_item(item));
+                history.insert(0, item.clone());
+                history.truncate(5);
+            }
+        }
+        let visible = self
+            .recent
+            .iter()
+            .chain(&self.playlists)
+            .chain([&state.track])
+            .filter_map(|t| t.cover.as_ref());
+        self.covers.retain(|url, image| {
+            let keep = visible.clone().any(|u| u == url);
+            if !keep && let Some(img) = image.take() {
+                cx.drop_image(img, None)
+            }
+            keep
+        });
+        for url in visible {
+            if self.covers.contains_key(url) {
+                continue;
+            }
+            self.covers.insert(url.clone(), None);
+            let url = url.clone();
+            let renderer = cx.svg_renderer();
+            cx.spawn(async move |this, cx| {
+                let source = url.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        let bytes = source.download().await.ok()?;
+                        gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes)
+                            .to_image_data(renderer)
+                            .ok()
+                    })
+                    .await;
+                if let Some(decoded) = result {
+                    let _ = this.update(cx, |p, cx| {
+                        if let Some(image) = p.covers.get_mut(&url) {
+                            *image = Some(decoded);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
         }
     }
 }
@@ -264,7 +337,7 @@ fn main() {
         })
         .detach();
         theme::load_fonts(cx);
-        let dimensions = size(px(704.), px(540.));
+        let dimensions = size(px(1152.), px(648.));
         let bounds = Bounds::centered(None, dimensions, cx);
         cx.open_window(
             WindowOptions {
@@ -293,6 +366,9 @@ fn main() {
                         choices: RefCell::default(),
                         dim: false,
                         last_input: std::time::Instant::now(),
+                        playlists: vec![],
+                        recent: vec![],
+                        covers: Default::default(),
                         requests,
                         screen: Screen::Checking,
                         key: None,
