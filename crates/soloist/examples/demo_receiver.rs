@@ -11,6 +11,10 @@ use std::{
 fn item(title: &str) -> Value {
     json!({"uri":format!("spotify:track:{title}"),"decorations":{
         "identity":{"name":title},
+        "visual_identity":{"cover":[
+            {"size":"small","url":"https://i.scdn.co/image/demoThumbnail"},
+            {"size":"xlarge","url":"https://i.scdn.co/image/demoSoundings"}
+        ]},
         "creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],
         "parent":{"entity":{"decorations":{"identity":{"name":"Soundings"}}}},
         "playback":{"duration_ms":360000}

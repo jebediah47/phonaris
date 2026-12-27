@@ -310,7 +310,11 @@ impl Player {
                 let source = url.clone();
                 let result = cx
                     .background_spawn(async move {
-                        let bytes = source.download().await.ok()?;
+                        let bytes = if std::env::var_os("PHONARIS_DEMO").is_some() {
+                            include_bytes!("../assets/soundings.jpg").to_vec()
+                        } else {
+                            source.download().await.ok()?
+                        };
                         gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes)
                             .to_image_data(renderer)
                             .ok()
