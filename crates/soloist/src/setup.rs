@@ -12,6 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Session {
     child: Option<Child>,
     connection: Option<Connection>,
+    device_name: Option<String>,
 }
 
 fn managed_path() -> Option<PathBuf> {
@@ -32,6 +33,13 @@ async fn ctl(args: &[&str]) -> Result<Vec<u8>, Error> {
 }
 
 impl Session {
+    pub fn with_device_name(device_name: Option<String>) -> Self {
+        Self {
+            device_name,
+            ..Self::default()
+        }
+    }
+
     pub async fn playback(&mut self, control: Option<Control>) -> Result<Playback, Error> {
         self.check_child()?;
         let result = future::or(
@@ -141,7 +149,12 @@ impl Session {
             save_key(cli().arg("setup-api-key"), &key).await?;
         }
         let child = cli()
-            .args(["--device-name", "Phonaris", "--ws", "127.0.0.1:0"])
+            .args([
+                "--device-name",
+                self.device_name.as_deref().unwrap_or("Phonaris"),
+                "--ws",
+                "127.0.0.1:0",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

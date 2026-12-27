@@ -111,6 +111,7 @@ impl Snapshot {
             .audio_quality
             .and_then(|value| AudioQuality::deserialize(value).ok());
         let mut state = Playback {
+            active_device: None,
             status: self.status,
             quality: audio.as_ref().map(|q| q.tier).unwrap_or_default(),
             source_bit_depth: audio
@@ -189,6 +190,13 @@ impl Queue {
 enum Event {
     AuthState {
         logged_in: bool,
+        #[serde(default)]
+        is_active: bool,
+        device_name: Option<String>,
+    },
+    DeviceChanged {
+        is_active: bool,
+        device_name: Option<String>,
     },
     PlaybackState(Box<Snapshot>),
     QueueChanged(Queue),
@@ -209,6 +217,7 @@ enum Event {
 pub(super) struct Connection {
     stream: WebSocketStream<Async<TcpStream>>,
     state: Option<Playback>,
+    active_device: Option<String>,
 }
 
 impl Connection {
@@ -230,6 +239,7 @@ impl Connection {
         Ok(Self {
             stream,
             state: None,
+            active_device: None,
         })
     }
 
@@ -258,9 +268,26 @@ impl Connection {
             match self.stream.next().await {
                 Some(Ok(Message::Text(text))) => {
                     let event = serde_json::from_str(&text).map_err(|_| Error::InvalidResponse)?;
+                    match &event {
+                        Event::AuthState {
+                            logged_in: true,
+                            is_active,
+                            device_name,
+                        }
+                        | Event::DeviceChanged {
+                            is_active,
+                            device_name,
+                        } => {
+                            self.active_device = device_name.clone().filter(|_| *is_active);
+                        }
+                        _ => {}
+                    }
                     return match event {
-                        Event::AuthState { logged_in: false } => {
+                        Event::AuthState {
+                            logged_in: false, ..
+                        } => {
                             self.state = None;
+                            self.active_device = None;
                             Err(Error::Rejected)
                         }
                         Event::Error => Err(Error::CommandFailed),
@@ -276,6 +303,7 @@ impl Connection {
     fn apply(&mut self, event: Event) -> bool {
         if let Event::PlaybackState(snapshot) = event {
             let mut state = snapshot.playback();
+            state.active_device.clone_from(&self.active_device);
             if let Some(old) = self.state.take() {
                 state.queue = old.queue;
                 state.index = old.index;
@@ -290,6 +318,7 @@ impl Connection {
             Event::QueueChanged(queue) => queue.apply(state),
             Event::PositionSync { position } => position.apply(state),
             Event::VolumeChanged { volume } => state.volume = Some(volume),
+            Event::DeviceChanged { .. } => state.active_device.clone_from(&self.active_device),
             _ => return false,
         }
         true
@@ -298,7 +327,13 @@ impl Connection {
     pub(super) async fn next_update(&mut self) -> Result<Option<Playback>, Error> {
         loop {
             let event = self.receive().await?;
-            if matches!(event, Event::AuthState { logged_in: true }) {
+            if matches!(
+                event,
+                Event::AuthState {
+                    logged_in: true,
+                    ..
+                }
+            ) {
                 return Ok(None);
             }
             if self.apply(event) {
@@ -333,7 +368,13 @@ impl Connection {
         fresh: bool,
     ) -> Result<Playback, Error> {
         if fresh {
-            while !matches!(self.receive().await?, Event::AuthState { logged_in: true }) {}
+            while !matches!(
+                self.receive().await?,
+                Event::AuthState {
+                    logged_in: true,
+                    ..
+                }
+            ) {}
         }
         let request_state = !fresh || control.is_some();
         if let Some(control) = control {

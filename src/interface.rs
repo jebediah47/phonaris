@@ -18,6 +18,7 @@ pub enum Page {
     About,
     Storage,
     Library,
+    Playlist,
 }
 use Page::*;
 #[derive(Clone)]
@@ -30,7 +31,8 @@ pub enum Choice {
     Docs,
     Dim,
     Play(Control),
-    PlayPlaylist(usize, Control),
+    OpenPlaylist(usize),
+    RetryPlaylist,
     Dashboard,
     PasteClient,
     LinkLibrary,
@@ -159,6 +161,12 @@ impl Player {
     }
 
     pub fn navigate(&mut self, page: Page) {
+        if self.page == Playlist && page != Playlist {
+            self.playlist_view = None;
+            if self.playlist_playback.take().is_some() {
+                self.progress = None;
+            }
+        }
         self.scroll.set_offset(Default::default());
         self.page = page;
         self.cache_message = None;
@@ -194,7 +202,9 @@ impl Player {
         let connected = matches!(self.screen, Screen::Player(_));
         match item {
             Choice::Back => {
-                if self.queue_focus.take().is_none() {
+                if self.page == Playlist {
+                    self.close_playlist();
+                } else if self.queue_focus.take().is_none() {
                     self.navigate(match self.page {
                         Setup if matches!(self.screen, Screen::Connect | Screen::Checking) => Setup,
                         Setup => Appearance,
@@ -219,10 +229,14 @@ impl Player {
             Choice::Request(a) => {
                 self.request(a, cx);
             }
-            Choice::Play(c) | Choice::PlayPlaylist(_, c) => {
-                self.navigate(Playing);
-                self.request(Action::Control(c), cx);
+            Choice::Play(c) => {
+                if self.progress.is_none() {
+                    self.navigate(Playing);
+                    self.request(Action::Control(c), cx);
+                }
             }
+            Choice::OpenPlaylist(index) => self.open_playlist(index, cx),
+            Choice::RetryPlaylist => self.load_playlist(cx),
             Choice::Queue => {
                 if let Screen::Player(s) = &self.screen {
                     self.show_queue(s.index, cx);
@@ -283,7 +297,14 @@ impl Player {
             .rounded_sm()
             .border_2()
             .border_color(
-                if self.keyboard_focus && self.cursor == id && self.queue_focus.is_none() {
+                if self.keyboard_focus
+                    && self.cursor == id
+                    && self.queue_focus.is_none()
+                    && self
+                        .playlist_view
+                        .as_ref()
+                        .is_none_or(|view| view.focused_track.is_none())
+                {
                     rgb(active).into()
                 } else {
                     gpui::transparent_black()
@@ -384,17 +405,23 @@ impl Player {
             self.choose(Choice::Back, w, cx);
             return;
         }
+        if self.page == Playlist && self.handle_playlist_key(key, w, cx) {
+            return;
+        }
         if let Screen::Player(s) = &self.screen {
             match key {
                 "space" => return self.request(Action::Control(Self::toggle(s)), cx),
                 "r" => return self.request(Action::Check, cx),
                 "m" => return self.choose(Choice::Compact, w, cx),
                 "s" => return self.navigate(Settings),
+                "h" if self.page == Playlist => return self.close_playlist(),
                 "h" => return self.navigate(Home),
                 "t" => return self.navigate(Appearance),
                 "q" => {
                     let index = s.index;
-                    self.page = Playing;
+                    if self.page != Playing {
+                        self.navigate(Playing);
+                    }
                     return self.show_queue(index, cx);
                 }
                 "up" | "down" if self.queue_focus.is_some() => {
@@ -438,7 +465,7 @@ impl Player {
         if self.page != Playing {
             let choices = self.choices.borrow();
             let (choice, anchor) = &choices[self.cursor];
-            if let Choice::PlayPlaylist(index, _) = *choice {
+            if let Choice::OpenPlaylist(index) = *choice {
                 self.playlist_scroll.scroll_to_item(index);
                 if index + 1 == self.library.items(&self.playlists).len()
                     && self.library.message.is_none()
@@ -868,9 +895,12 @@ impl Player {
                         )
                     })
                     .child(t.hint().text_center().child(if self.owned {
-                        "Open Spotify on the same network and choose Phonaris in Devices."
+                        format!(
+                            "Open Spotify on the same network and choose {} in Devices.",
+                            self.receiver_name.as_deref().unwrap_or("Phonaris")
+                        )
                     } else {
-                        "Choose your Soloist receiver in Spotify’s devices menu."
+                        "Choose your Soloist receiver in Spotify’s devices menu.".to_owned()
                     }))
                     .when(t == Millennium, |d| {
                         d.child(Self::segments(42).w(px(w * 0.46)).mt_3())
@@ -1120,6 +1150,9 @@ impl Player {
                     } else {
                         "An external Soloist receiver is running. Stop it before changing the key."
                     }))
+                    .when_some(self.receiver_name.as_ref(), |d, name| {
+                        d.child(t.hint().child(format!("Spotify Connect name · {name}")))
+                    })
                     .child(
                         row()
                             .gap_3()
@@ -1219,6 +1252,7 @@ impl Render for Player {
                 .size_full()
                 .child(self.playback(s, window, cx)),
             (_, Welcome) => self.welcome(width, height, cx),
+            (Screen::Player(_), Playlist) => self.playlist_page(width, height, cx),
             _ => {
                 let content = match (&self.screen, self.page) {
                     (_, Appearance) => self.appearance(width, height, cx),

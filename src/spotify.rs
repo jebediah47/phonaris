@@ -1,4 +1,4 @@
-//! Optional Spotify Web API access. Soloist remains the only playback controller.
+//! Spotify Web API access for the playlist library and starting a playlist at a track.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -8,7 +8,7 @@ use smol::{
     net::TcpListener,
     process::Command,
 };
-use soloist::{CoverUrl, SpotifyUri, Track, TrackTitle};
+use soloist::{AlbumName, ArtistName, CoverUrl, SpotifyUri, Track, TrackTitle};
 use std::{
     process::Stdio,
     time::{Duration, Instant},
@@ -18,8 +18,10 @@ use url::Url;
 type Result<T> = std::result::Result<T, &'static str>;
 const NETWORK: &str = "Could not reach Spotify. Check your connection and retry.";
 const INVALID: &str = "Spotify returned an unexpected response.";
+const NOT_FOUND: &str = "Spotify could not find this item.";
 pub const EXPIRED: &str = "Playlist access expired. Link your library again.";
 pub const LIMIT: usize = 5;
+const TRACK_LIMIT: usize = 50;
 
 pub struct Login {
     listener: TcpListener,
@@ -62,7 +64,7 @@ impl Login {
             ("response_type", "code"),
             ("client_id", &self.client),
             ("redirect_uri", &self.redirect),
-            ("scope", "playlist-read-private playlist-read-collaborative"),
+            ("scope", "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state"),
             ("state", &self.state),
             ("code_challenge_method", "S256"),
             ("code_challenge", &challenge),
@@ -143,7 +145,7 @@ async fn request(endpoint: &str, option: &str, input: &str) -> Result<Value> {
             "--write-out",
             "\n%{http_code}",
             option,
-            "@-",
+            if option == "--config" { "-" } else { "@-" },
             endpoint,
         ])
         .stdin(Stdio::piped())
@@ -166,14 +168,17 @@ async fn request(endpoint: &str, option: &str, input: &str) -> Result<Value> {
     let (json, status) = text.rsplit_once('\n').ok_or(INVALID)?;
     match status {
         "200" => serde_json::from_str(json).map_err(|_| INVALID),
+        "204" => Ok(Value::Null),
         "400" if json.contains("invalid_grant") => Err(EXPIRED),
         "400" | "401" => Err("Check your Spotify Client ID and registered redirect URI."),
         "403" => Err("Check playlist access and your Spotify app’s allowed users."),
+        "404" => Err(NOT_FOUND),
         "429" => Err("Spotify is rate limiting requests. Try again later."),
         _ => Err(NETWORK),
     }
 }
 
+#[derive(Clone)]
 pub struct Tokens {
     pub access: String,
     pub refresh: Option<String>,
@@ -264,6 +269,201 @@ pub async fn playlists(access: &str, offset: usize) -> Result<Playlists> {
     page(&data, offset)
 }
 
+pub struct PlaylistItem {
+    pub position: usize,
+    pub uri: Option<SpotifyUri>,
+    pub title: Option<TrackTitle>,
+    pub artist: Option<ArtistName>,
+    pub album: Option<AlbumName>,
+    pub cover: Option<CoverUrl>,
+}
+
+fn playlist_item(row: &Value, position: usize) -> PlaylistItem {
+    let data = row
+        .get("item")
+        .or_else(|| row.get("track"))
+        .unwrap_or(&Value::Null);
+    let artist = data["artists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|artist| ArtistName::try_new(artist["name"].as_str()?).ok())
+        .map(ArtistName::into_inner)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cover = data["album"]["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|image| {
+            let url = CoverUrl::try_new(image["url"].as_str()?).ok()?;
+            Some((image["width"].as_u64().unwrap_or(u64::MAX), url))
+        })
+        .min_by_key(|(width, _)| *width)
+        .map(|(_, url)| url);
+    PlaylistItem {
+        position,
+        uri: data["uri"]
+            .as_str()
+            .and_then(|uri| SpotifyUri::try_new(uri).ok())
+            .filter(|uri| {
+                (uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:"))
+                    && data["is_playable"].as_bool() != Some(false)
+            }),
+        title: data["name"]
+            .as_str()
+            .and_then(|title| TrackTitle::try_new(title).ok()),
+        artist: ArtistName::try_new(artist).ok(),
+        album: data["album"]["name"]
+            .as_str()
+            .and_then(|album| AlbumName::try_new(album).ok()),
+        cover,
+    }
+}
+
+fn playlist_items_page(data: &Value, offset: usize) -> Result<(Vec<PlaylistItem>, Option<usize>)> {
+    let rows = data["items"].as_array().ok_or(INVALID)?;
+    let next = (!rows.is_empty() && data["next"].is_string()).then_some(offset + rows.len());
+    Ok((
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| playlist_item(row, offset + index))
+            .collect(),
+        next,
+    ))
+}
+
+pub async fn playlist_items(
+    access: &str,
+    playlist: &SpotifyUri,
+    offset: usize,
+) -> Result<(Vec<PlaylistItem>, Option<usize>)> {
+    let data = request_playlist_items(access, playlist, offset, TRACK_LIMIT).await?;
+    playlist_items_page(&data, offset)
+}
+
+async fn request_playlist_items(
+    access: &str,
+    playlist: &SpotifyUri,
+    offset: usize,
+    limit: usize,
+) -> Result<Value> {
+    let id = playlist
+        .strip_prefix("spotify:playlist:")
+        .filter(|id| id.bytes().all(|c| c.is_ascii_alphanumeric()))
+        .ok_or(INVALID)?;
+    let endpoint =
+        format!("https://api.spotify.com/v1/playlists/{id}/items?limit={limit}&offset={offset}");
+    request(
+        &endpoint,
+        "--header",
+        &format!("Authorization: Bearer {access}"),
+    )
+    .await
+    .map_err(|error| {
+        if error == NOT_FOUND {
+            "Spotify doesn’t share tracks for this playlist."
+        } else {
+            error
+        }
+    })
+}
+
+fn active_device_id<'a>(data: &'a Value, name: &str) -> Option<&'a str> {
+    let mut matching = data["devices"]
+        .as_array()?
+        .iter()
+        .filter(|device| device["name"].as_str() == Some(name));
+    let device = matching.next()?;
+    if matching.next().is_some()
+        || device["is_active"].as_bool() != Some(true)
+        || device["is_restricted"].as_bool() != Some(false)
+    {
+        return None;
+    }
+    device["id"].as_str().filter(|id| !id.is_empty())
+}
+
+pub async fn start_playlist_item(
+    access: &str,
+    device: &str,
+    playlist: &SpotifyUri,
+    position: usize,
+    item: &SpotifyUri,
+    receiver_still_active: impl FnOnce() -> bool,
+) -> Result<()> {
+    let row = request_playlist_items(access, playlist, position, 1).await?;
+    if row["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|row| playlist_item(row, position).uri)
+        .as_ref()
+        != Some(item)
+    {
+        return Err("The playlist changed. Open it again to refresh the track list.");
+    }
+    let header = format!("Authorization: Bearer {access}");
+    let devices = request(
+        "https://api.spotify.com/v1/me/player/devices",
+        "--header",
+        &header,
+    )
+    .await
+    .map_err(
+        |_| "Could not check the active receiver. Relink your library to grant playback access.",
+    )?;
+    let id = active_device_id(&devices, device).ok_or(
+        "Select this receiver in Spotify Connect. Give it a unique device name if needed.",
+    )?;
+    if !receiver_still_active() {
+        return Err("The receiver or linked library changed. Select the track again.");
+    }
+    let mut endpoint =
+        Url::parse("https://api.spotify.com/v1/me/player/play").map_err(|_| INVALID)?;
+    endpoint.query_pairs_mut().append_pair("device_id", id);
+    put_playlist_item(endpoint.as_str(), &header, playlist, position).await
+        .map_err(|_| "Could not start this track in its playlist. Check playback access or relink your library.")
+}
+
+async fn put_playlist_item(
+    endpoint: &str,
+    header: &str,
+    playlist: &SpotifyUri,
+    position: usize,
+) -> Result<()> {
+    let body = serde_json::json!({"context_uri":playlist.as_str(),"offset":{"position":position}});
+    let config = format!(
+        "request = PUT\nheader = {}\njson = {}\n",
+        serde_json::json!(header),
+        serde_json::json!(body.to_string())
+    );
+    request(endpoint, "--config", &config).await?;
+    Ok(())
+}
+
+pub fn demo_items(offset: usize) -> (Vec<PlaylistItem>, Option<usize>) {
+    let items = [
+        ("Orbit", "North Quay Trio", "Soundings", "demoThumbnail"),
+        ("Daybreak", "North Quay Trio", "First Light", "demoDaybreak"),
+        (
+            "Long Way Home Through the City After Midnight",
+            "The Night Shift",
+            "After Hours",
+            "demo6",
+        ),
+        ("Harbor Lights", "Mira Vale", "Tidal Lines", "demo3"),
+        ("Quiet Signal", "Mira Vale", "Tidal Lines", "demo4"),
+    ];
+    let tracks = items.iter().enumerate().skip(offset).take(2).map(|(position, (title, artist, album, cover))| {
+        let uri = match position { 0 => "Orbit", 1 => "Daybreak", 2 => "LongWayHome", 3 => "HarborLights", _ => "QuietSignal" };
+        playlist_item(&serde_json::json!({"item": {
+            "uri":format!("spotify:track:{uri}"), "name":title,"artists":[{"name":artist}],
+            "album":{"name":album,"images":[{"url":format!("https://i.scdn.co/image/{cover}")}]}
+        }}), position)
+    }).collect();
+    (tracks, (offset + 2 < items.len()).then_some(offset + 2))
+}
+
 pub fn demo(offset: usize) -> Playlists {
     let items = [
         "Night Drive",
@@ -296,6 +496,96 @@ pub fn demo(offset: usize) -> Playlists {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlist_items_keep_missing_entries_and_original_positions() {
+        let response = serde_json::json!({"next":"next","items":[
+            {"item":null},
+            {"track":{"uri":"spotify:track:demo","name":"Orbit","artists":[{"name":"North Quay"},{"name":"Mira Vale"}],
+                "album":{"name":"Soundings","images":[
+                    {"width":640,"url":"https://i.scdn.co/image/full"},
+                    {"width":64,"url":"https://i.scdn.co/image/thumb"}
+                ]}}}
+        ]});
+        let (items, next) = playlist_items_page(&response, 50).expect("playlist page");
+        assert!(items[0].uri.is_none());
+        assert_eq!(items[1].position, 51);
+        assert_eq!(
+            items[1].artist.as_ref().expect("artists").as_str(),
+            "North Quay, Mira Vale"
+        );
+        assert_eq!(
+            items[1].cover.as_ref().expect("thumbnail").as_str(),
+            "https://i.scdn.co/image/thumb"
+        );
+        assert_eq!(next, Some(52));
+    }
+
+    #[test]
+    fn starting_a_playlist_track_requires_one_matching_active_receiver() {
+        let device = serde_json::json!({"id":"receiver","name":"Phonaris","is_active":true,"is_restricted":false});
+        let mut response = serde_json::json!({"devices":[device.clone()]});
+        assert_eq!(active_device_id(&response, "Phonaris"), Some("receiver"));
+        assert!(active_device_id(&response, "Other receiver").is_none());
+        response["devices"] = serde_json::json!([device.clone(), device]);
+        assert!(active_device_id(&response, "Phonaris").is_none());
+    }
+
+    #[test]
+    fn sends_playlist_context_and_original_offset_in_a_put() {
+        smol::block_on(async {
+            let server = TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("test listener");
+            let endpoint = format!(
+                "http://{}/me/player/play?device_id=receiver",
+                server.local_addr().expect("address")
+            );
+            let playlist = SpotifyUri::try_new("spotify:playlist:demo").expect("playlist URI");
+            let serve = async {
+                let (stream, _) = server.accept().await.expect("request");
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.expect("request line");
+                assert!(line.starts_with("PUT /me/player/play?device_id=receiver "));
+                let mut length = 0;
+                let mut authorized = false;
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.expect("header") == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.strip_prefix("Content-Length:") {
+                        length = value.trim().parse().expect("length");
+                    }
+                    authorized |= line.trim() == "Authorization: Bearer synthetic";
+                }
+                assert!(authorized);
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).await.expect("body");
+                let body: Value = serde_json::from_slice(&body).expect("playback JSON");
+                assert_eq!(
+                    body,
+                    serde_json::json!({"context_uri":"spotify:playlist:demo","offset":{"position":52}})
+                );
+                reader
+                    .get_mut()
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await
+                    .expect("reply");
+            };
+            let exchange = future::zip(
+                serve,
+                put_playlist_item(&endpoint, "Authorization: Bearer synthetic", &playlist, 52),
+            );
+            let (_, result) = future::or(exchange, async {
+                Timer::after(Duration::from_secs(5)).await;
+                ((), Err("local server timeout"))
+            })
+            .await;
+            assert_eq!(result, Ok(()));
+        });
+    }
     #[test]
     fn playlist_pages_skip_invalid_uris_and_accept_missing_covers() {
         let data = serde_json::json!({"items":[

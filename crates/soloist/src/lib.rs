@@ -94,6 +94,10 @@ impl CoverUrl {
 }
 
 impl Track {
+    pub fn uri(&self) -> Option<&SpotifyUri> {
+        self.uri.as_ref()
+    }
+
     pub fn playlist(uri: SpotifyUri, title: TrackTitle, cover: Option<CoverUrl>) -> Option<Self> {
         let item = Self {
             uri: Some(uri),
@@ -171,6 +175,7 @@ impl TryFrom<serde_json::Value> for Track {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Playback {
+    pub active_device: Option<String>,
     pub status: PlaybackStatus,
     pub track: Track,
     pub playlist: Option<Track>,

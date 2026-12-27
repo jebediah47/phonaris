@@ -2,6 +2,7 @@ mod artwork;
 mod display;
 mod interface;
 mod library;
+mod playlist;
 mod receiver;
 mod spotify;
 use interface::{Choice, Page};
@@ -54,6 +55,9 @@ struct Player {
     window_visible: bool,
     scroll: gpui::ScrollHandle,
     playlist_scroll: gpui::ScrollHandle,
+    playlist_view: Option<playlist::PlaylistView>,
+    playlist_playback: Option<gpui::Task<()>>,
+    receiver_name: Option<String>,
     theme: Theme,
     tv_mode: bool,
     queue_focus: Option<usize>,
@@ -152,7 +156,11 @@ impl Player {
         Ok(Screen::Player(Box::new(state)))
     }
 
-    fn listen(requests: async_channel::Receiver<(Action, Option<ApiKey>)>, cx: &mut Context<Self>) {
+    fn listen(
+        requests: async_channel::Receiver<(Action, Option<ApiKey>)>,
+        receiver_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         enum Input {
             Request(Result<(Action, Option<ApiKey>), async_channel::RecvError>),
             Update(Result<Box<Playback>, Error>),
@@ -161,7 +169,7 @@ impl Player {
         let shutdown = updates.clone();
         let mut worker = Some(cx.background_spawn(async move {
             future::or(updates.closed(), async {
-                let mut session = Session::default();
+                let mut session = Session::with_device_name(receiver_name);
                 loop {
                     let input =
                         future::or(async { Input::Request(requests.recv().await) }, async {
@@ -272,6 +280,10 @@ impl Player {
         } else {
             self.recent.clear();
             self.playlists.clear();
+            self.playlist_view = None;
+            if self.playlist_playback.take().is_some() {
+                self.progress = None;
+            }
 
             self.key = None;
             self.queue_focus = None;
@@ -332,11 +344,15 @@ fn main() {
                     let focus = cx.focus_handle();
                     window.focus(&focus, cx);
                     let (requests, receiver) = async_channel::bounded(1);
-                    Player::listen(receiver, cx);
+                    let receiver_name = preferences::receiver_name();
+                    Player::listen(receiver, receiver_name.clone(), cx);
                     let scroll = gpui::ScrollHandle::new();
                     let mut player = Player {
                         scroll,
                         playlist_scroll: Default::default(),
+                        playlist_view: None,
+                        playlist_playback: None,
+                        receiver_name,
                         focus,
                         bar: cx.new(|_| Progress::default()),
                         window_visible: window.is_visible(),

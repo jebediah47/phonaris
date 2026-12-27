@@ -4,6 +4,27 @@ use spotify::{Login, Playlists, Tokens};
 const SERVICE: &str = "https://phonaris.local/spotify-library";
 const KEYCHAIN: &str = "Unlock your system keychain to use the playlist library.";
 
+pub async fn access(
+    cached: Option<Tokens>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<Tokens, &'static str> {
+    if let Some(tokens) = cached.filter(|tokens| tokens.expires > std::time::Instant::now()) {
+        return Ok(tokens);
+    }
+    let (client, refresh) = cx
+        .update(|cx| cx.read_credentials(SERVICE))
+        .await
+        .map_err(|_| KEYCHAIN)?
+        .ok_or(spotify::EXPIRED)?;
+    let mut tokens = spotify::refresh(&client, &refresh).await?;
+    if let Some(new) = tokens.refresh.take() {
+        cx.update(|cx| cx.write_credentials(SERVICE, &client, new.as_bytes()))
+            .await
+            .map_err(|_| KEYCHAIN)?;
+    }
+    Ok(tokens)
+}
+
 #[derive(Default)]
 pub struct Library {
     pub playlists: Option<Playlists>,
@@ -12,7 +33,7 @@ pub struct Library {
     pub waiting: bool,
     pub busy: Option<gpui::Task<()>>,
     pub client: Option<String>,
-    access: Option<Tokens>,
+    pub(crate) access: Option<Tokens>,
 }
 
 fn demo() -> bool {
@@ -92,7 +113,7 @@ impl Library {
             );
         } else {
             cx.open_url(&url);
-            self.message = Some("Approve read-only playlist access in your browser.");
+            self.message = Some("Approve playlist access in your browser.");
         }
         self.fetch(0, Some(login), cx);
     }
@@ -170,21 +191,8 @@ impl Library {
                     this.update(cx, |p, _| p.library.linked = true)
                         .map_err(|_| KEYCHAIN)?;
                     tokens
-                } else if let Some(tokens) = cached {
-                    tokens
                 } else {
-                    let (client, refresh) = cx
-                        .update(|cx| cx.read_credentials(SERVICE))
-                        .await
-                        .map_err(|_| KEYCHAIN)?
-                        .ok_or(spotify::EXPIRED)?;
-                    let tokens = spotify::refresh(&client, &refresh).await?;
-                    if let Some(new) = &tokens.refresh {
-                        cx.update(|cx| cx.write_credentials(SERVICE, &client, new.as_bytes()))
-                            .await
-                            .map_err(|_| KEYCHAIN)?;
-                    }
-                    tokens
+                    access(cached, cx).await?
                 };
                 tokens.refresh = None;
                 let page = spotify::playlists(&tokens.access, offset).await?;
@@ -229,7 +237,7 @@ impl Player {
         {
             let shelf_len = choices[library_button + 1..]
                 .iter()
-                .take_while(|(choice, _)| matches!(choice, Choice::PlayPlaylist(..)))
+                .take_while(|(choice, _)| matches!(choice, Choice::OpenPlaylist(..)))
                 .count();
             if self.cursor > library_button + shelf_len {
                 self.cursor += page.items.len();

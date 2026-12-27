@@ -30,6 +30,24 @@ pub fn save_tv_mode(enabled: bool) -> io::Result<()> {
     write("tv-mode", if enabled { "on" } else { "off" })
 }
 
+pub fn receiver_name() -> Option<String> {
+    if env::var_os("PHONARIS_DEMO").is_some() {
+        return None;
+    }
+    let saved = read("receiver-name");
+    if saved
+        .strip_prefix("Phonaris ")
+        .is_some_and(|suffix| suffix.len() == 16 && suffix.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Some(saved);
+    }
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).ok()?;
+    let name = format!("Phonaris {:016x}", u64::from_ne_bytes(random));
+    write("receiver-name", &name).ok()?;
+    Some(name)
+}
+
 fn parse_tv_mode(value: &str) -> bool {
     value.trim() != "off"
 }

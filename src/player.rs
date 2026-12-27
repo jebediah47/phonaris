@@ -134,7 +134,7 @@ impl Player {
                                 if playing { "▶" } else { "  " },
                                 i + 1
                             )))
-                            .child(self.cover(track.thumbnail(), 32., cx))
+                            .child(self.cover(track.thumbnail(), 32., cx.weak_entity()))
                             .child(
                                 div().flex_1().min_w_0().truncate().mr_4().child(
                                     track
@@ -214,7 +214,7 @@ impl Player {
                                 cx.notify()
                             })),
                     )
-                    .child(self.cover(state.track.cover.as_ref(), 36., cx))
+                    .child(self.cover(state.track.cover.as_ref(), 36., cx.weak_entity()))
                     .child(
                         div()
                             .flex_1()
@@ -307,7 +307,7 @@ impl Player {
                     .items_start()
                     .justify_between()
                     .gap_4()
-                    .child(self.cover(state.track.cover.as_ref(), 52., cx))
+                    .child(self.cover(state.track.cover.as_ref(), 52., cx.weak_entity()))
                     .child(
                         div()
                             .min_w_0()

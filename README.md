@@ -2,7 +2,7 @@
 
 ![Three Phonaris receiver designs in black aluminum, brushed silver and warm champagne](docs/images/phonaris-hi-fi.jpg)
 
-Phonaris turns a Mac or Linux desktop into a hi-fi receiver for Spotify. Pick a record on your phone, select **Phonaris** in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
+Phonaris turns a Mac or Linux desktop into a hi-fi receiver for Spotify. Pick a record on your phone, select your **Phonaris** receiver in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
 
 [Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Full design board](design.svg)
 
@@ -38,18 +38,18 @@ Run `./scripts/demo --artwork` to open Home and log artwork fetches and disk hit
 
 1. Run `cargo run --locked` from the repository root. Phonaris connects to an existing Soloist receiver or guides you through setup. Choose **Install Soloist** if prompted.
 2. Scan the setup QR code and generate a Soloist key with your Spotify Premium account. On the computer running Phonaris, choose **Paste key**, then **Save and start**. [Soloist dashboard](https://developer.spotify.com/dashboard/soloist)
-3. Open Spotify on the same network, play a track, and choose **Phonaris** from the devices menu. The player shows the current track and artwork.
+3. Open Spotify on the same network, play a track, and choose the **Phonaris** device name shown during setup. The name includes a suffix unique to this installation. The player shows the current track and artwork.
 
 <details>
 <summary><strong>Browse your saved playlists on Phonaris</strong></summary>
 
-Home shows recently played tracks and playlists. Swipe horizontally or move focus along the playlist shelf to browse. To browse your saved playlists too, link your Spotify library once.
+Home shows recently played tracks and playlists. Swipe horizontally or move focus along the playlist shelf to browse. Open a cover to browse the playlist, then select a track or **Play playlist**. Without a linked library, Home shows up to five playlists played during this connection. To browse your saved playlists too, link your Spotify library once.
 
 1. Create a Web API app and register `http://127.0.0.1:8888/callback` as its redirect URI. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 2. Copy the app’s **Client ID**, press **H** in Phonaris, and choose **Link library → Paste client ID**.
-3. Choose **Sign in with Spotify**. In TV mode, use **Copy sign-in link** and open it in a browser on the computer running Phonaris. Approve access, then select a playlist cover on Home to play it.
+3. Choose **Sign in with Spotify**. In TV mode, use **Copy sign-in link** and open it in a browser on the computer running Phonaris. Use the same Spotify account you use for playback and approve playlist access and playback control. Relink a library that was authorized before track selection was added.
 
-Anyone using this receiver can browse the linked playlists. To switch accounts, unlink the current library under **Settings → Connection → Playlist library**.
+Anyone using this receiver can browse the linked playlists. Spotify limits track access for some playlists, including editorial playlists. **Play playlist** remains available. To start at a track on an external receiver, launch it with the unique device name shown in **Settings → Connection**. Use **Home → Library** or **Settings → Connection → Playlist library** to refresh or unlink the library. Unlink before switching accounts.
 
 </details>
 
