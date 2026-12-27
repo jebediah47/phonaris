@@ -746,8 +746,20 @@ impl Player {
                     .justify_between()
                     .child(t.logo().w(rems(10.)).h(rems(1.8)))
                     .child(
-                        self.target(Choice::Go(Page::SETTINGS), cx)
-                            .child(t.settings_icon(22.)),
+                        row()
+                            .gap_1()
+                            .child(
+                                self.target(Choice::Go(Page::SETTINGS), cx)
+                                    .child(t.settings_icon(22.)),
+                            )
+                            .child(
+                                self.target(Choice::AskExit, cx).child(
+                                    gpui::svg()
+                                        .data(include_bytes!("../assets/power.svg"))
+                                        .size(px(20.))
+                                        .text_color(rgb(style.secondary)),
+                                ),
+                            ),
                     ),
             )
             .child(

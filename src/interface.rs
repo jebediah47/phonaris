@@ -44,6 +44,7 @@ use Page::*;
 #[derive(Clone)]
 pub enum Choice {
     Go(Page),
+    AskExit,
     Back,
     Theme(Theme),
     SettingsSection(SettingsPage),
@@ -72,6 +73,25 @@ pub enum Choice {
 }
 fn selects(key: &str) -> bool {
     matches!(key, "enter" | "return" | "select")
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ExitChoice {
+    Cancel,
+    Exit,
+}
+
+impl ExitChoice {
+    fn key(self, key: &str) -> Option<Self> {
+        match key {
+            "escape" | "backspace" | "browserback" => None,
+            "left" | "up" => Some(Self::Cancel),
+            "right" | "down" => Some(Self::Exit),
+            "tab" if self == Self::Cancel => Some(Self::Exit),
+            "tab" => Some(Self::Cancel),
+            _ => Some(self),
+        }
+    }
 }
 
 impl HomeFocus {
@@ -301,6 +321,7 @@ impl Player {
                 }
             }
             Choice::Go(page) => self.navigate(page),
+            Choice::AskExit => self.exit_prompt = Some(ExitChoice::Cancel),
             Choice::SettingsSection(section) => self.open_settings_section(section),
             Choice::Theme(t) => {
                 self.theme = t;
@@ -455,6 +476,62 @@ impl Player {
             .when(t == Millennium, |d| d.text_color(rgb(t.style().active)))
             .font_weight(FontWeight::BOLD)
     }
+    fn answer_exit(&mut self, choice: ExitChoice, cx: &mut Context<Self>) {
+        self.exit_prompt = None;
+        if choice == ExitChoice::Exit {
+            cx.quit();
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn exit_dialog(&self, selected: ExitChoice, cx: &mut Context<Self>) -> Div {
+        let style = self.theme.style();
+        let button = |label: &'static str, choice| {
+            row()
+                .id(label)
+                .justify_center()
+                .min_w_24()
+                .min_h_10()
+                .px_4()
+                .cursor_pointer()
+                .rounded_sm()
+                .border_2()
+                .border_color(rgb(if selected == choice {
+                    style.active
+                } else {
+                    self.theme.divider()
+                }))
+                .hover(|d| d.bg(rgb(style.active).opacity(0.14)))
+                .on_click(cx.listener(move |p, _, _, cx| p.answer_exit(choice, cx)))
+                .child(self.theme.label(label))
+        };
+        row()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .justify_center()
+            .bg(gpui::rgba(0x00000099))
+            .child(
+                col()
+                    .items_center()
+                    .p_6()
+                    .gap_5()
+                    .rounded_md()
+                    .shadow_xl()
+                    .border_1()
+                    .border_color(rgb(self.theme.divider()))
+                    .bg(rgb(style.surface))
+                    .child(text(19.).font_family(style.title).child("Exit Phonaris?"))
+                    .child(
+                        row()
+                            .gap_3()
+                            .child(button("Cancel", ExitChoice::Cancel))
+                            .child(button("Exit", ExitChoice::Exit)),
+                    ),
+            )
+    }
+
     fn dimmed(&self) -> bool {
         self.dim && self.last_input.elapsed().as_secs() >= 600
     }
@@ -471,6 +548,22 @@ impl Player {
         cx.notify();
         let k = &e.keystroke;
         let key = k.key.as_str();
+        if let Some(choice) = self.exit_prompt {
+            if !e.is_held {
+                if selects(key) {
+                    self.answer_exit(choice, cx);
+                } else {
+                    self.exit_prompt = choice.key(key);
+                }
+            }
+            return;
+        }
+        if key == "escape" && self.page == Home {
+            if !e.is_held {
+                self.choose(Choice::AskExit, w, cx);
+            }
+            return;
+        }
         if let Some(event) = media::keyboard_event(key) {
             if !e.is_held {
                 self.media_control(event, cx);
@@ -1181,6 +1274,9 @@ impl Render for Player {
                         .opacity(1. - 0.55 * offset.abs())
                 }),
             )
+            .when_some(self.exit_prompt, |root, selected| {
+                root.child(self.exit_dialog(selected, cx))
+            })
             .child(
                 div().absolute().inset_0().with_spring(
                     "idle-dimmer",
@@ -1228,4 +1324,13 @@ fn returning_home_follows_the_footer_and_surviving_recent_tracks() {
     assert_eq!(recent.restore(&reordered), Some(1));
     assert_eq!(footer.restore(&reordered), Some(2));
     assert_eq!(recent.restore(&[(Choice::Go(Playing), anchor)]), Some(0));
+}
+
+#[test]
+fn exit_prompt_keeps_shortcuts_modal_and_escape_cancels() {
+    use ExitChoice::*;
+    assert_eq!(Cancel.key("s"), Some(Cancel));
+    assert_eq!(Cancel.key("right"), Some(Exit));
+    assert_eq!(Exit.key("tab"), Some(Cancel));
+    assert_eq!(Exit.key("escape"), None);
 }
