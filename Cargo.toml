@@ -49,6 +49,7 @@ image = { version = "0.25.10", default-features = false }
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 soloist = { path = "crates/soloist" }
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 async-channel = "2.5.0"
 futures-lite = "2.7.0"
 fastrand = "2.5.0"

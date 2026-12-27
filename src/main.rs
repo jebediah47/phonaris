@@ -2,11 +2,12 @@ mod artwork;
 mod display;
 mod interface;
 mod library;
+mod media;
 mod playlist;
 mod receiver;
 mod scrollbar;
 mod spotify;
-use interface::{Choice, Page};
+use interface::{Choice, HomeFocus, Page, PlayingReturn};
 use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,8 @@ use gpui::{
 use soloist::{ApiKey, Control, Error, Playback, PlaybackStatus, Session};
 use std::time::Duration;
 use theme::Theme;
+
+const APP_ID: &str = "io.github.jebediah47.Phonaris";
 
 #[cfg(target_os = "macos")]
 gpui::actions!(phonaris, [Quit]);
@@ -64,6 +67,7 @@ struct Player {
     queue_scroll: gpui::UniformListScrollHandle,
     playlist_view: Option<playlist::PlaylistView>,
     playlist_playback: Option<gpui::Task<()>>,
+    media_keys: Option<media::MediaKeys>,
     receiver_name: Option<preferences::ReceiverName>,
     receiver_name_edit: Option<String>,
     theme: Theme,
@@ -73,6 +77,8 @@ struct Player {
     preference_error: bool,
     page: Page,
     settings_return: Page,
+    playing_return: Option<PlayingReturn>,
+    home_return_focus: Option<HomeFocus>,
     cursor: usize,
     keyboard_focus: bool,
     choices: RefCell<Vec<(Choice, gpui::ScrollAnchor)>>,
@@ -244,7 +250,7 @@ impl Player {
                 if this
                     .update(cx, |player, cx| {
                         let entering = !matches!(player.screen, Screen::Player(_));
-                        player.apply_update(requested, owned, result);
+                        player.apply_update(requested, owned, result, cx);
                         if entering && matches!(player.screen, Screen::Player(_)) {
                             player.library.fetch(0, None, cx);
                         }
@@ -260,17 +266,30 @@ impl Player {
         .detach();
     }
 
-    fn apply_update(&mut self, requested: bool, owned: bool, result: Result<Screen, Error>) {
+    fn apply_update(
+        &mut self,
+        requested: bool,
+        owned: bool,
+        result: Result<Screen, Error>,
+        cx: &mut Context<Self>,
+    ) {
         self.owned = owned;
         if requested {
             self.progress = None;
         }
         if let Ok(Screen::Player(state)) = &result {
-            if let Screen::Player(old) = &self.screen {
+            let previous = if let Screen::Player(old) = &self.screen {
                 remember_previous_track(&mut self.recent, &old.track, &state.track);
                 if self.page == Page::Playing {
                     self.motion.change_track(&old.track, &state.track);
                 }
+                Some(old.as_ref())
+            } else {
+                self.media_keys = media::MediaKeys::attach(cx);
+                None
+            };
+            if let Some(keys) = &mut self.media_keys {
+                keys.sync(previous, state);
             }
             if let Some(playlist) = &state.playlist {
                 remember(&mut self.playlists, playlist);
@@ -309,9 +328,12 @@ impl Player {
                 });
             }
         } else {
+            self.media_keys = None;
             self.recent.clear();
             self.playlists.clear();
             self.playlist_view = None;
+            self.playing_return = None;
+            self.home_return_focus = None;
             if self.playlist_playback.take().is_some() {
                 self.progress = None;
             }
@@ -388,7 +410,7 @@ fn main() {
         let bounds = Bounds::centered(None, dimensions, cx);
         cx.open_window(
             WindowOptions {
-                app_id: Some("io.github.jebediah47.Phonaris".into()),
+                app_id: Some(APP_ID.into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(840.), px(475.))),
                 ..Default::default()
@@ -414,6 +436,7 @@ fn main() {
                         queue_scroll: Default::default(),
                         playlist_view: None,
                         playlist_playback: None,
+                        media_keys: None,
                         receiver_name,
                         receiver_name_edit: None,
                         motion: Default::default(),
@@ -429,6 +452,8 @@ fn main() {
                         preference_error: false,
                         page: Page::Setup,
                         settings_return: Page::Setup,
+                        playing_return: None,
+                        home_return_focus: None,
                         cursor: 0,
                         keyboard_focus: false,
                         choices: RefCell::default(),
