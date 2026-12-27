@@ -6,6 +6,8 @@ use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
 use std::sync::Arc;
 mod player;
+mod progress;
+use progress::{Layout, Progress};
 mod theme;
 use futures_lite::future;
 use gpui::{
@@ -42,6 +44,8 @@ enum Action {
 
 struct Player {
     focus: FocusHandle,
+    bar: gpui::Entity<Progress>,
+    window_visible: bool,
     scroll: gpui::ScrollHandle,
     theme: Theme,
     queue_focus: Option<usize>,
@@ -69,8 +73,11 @@ impl Player {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let update = this.update(cx, |player, cx| {
-                    if let Screen::Player(state) = &player.screen
-                        && (player.dim || state.status == PlaybackStatus::Playing)
+                    if player.window_visible
+                        && let Screen::Player(state) = &player.screen
+                        && (player.dim
+                            || (matches!(player.page, Page::Playing | Page::Home)
+                                && state.status == PlaybackStatus::Playing))
                     {
                         cx.notify();
                     }
@@ -194,6 +201,7 @@ impl Player {
                     .update(cx, |player, cx| {
                         player.apply_update(requested, owned, result);
                         player.load_art(cx);
+                        player.refresh_progress(cx);
                         cx.notify();
                     })
                     .is_err()
@@ -356,6 +364,8 @@ fn main() {
                     let mut player = Player {
                         scroll,
                         focus,
+                        bar: cx.new(|_| Progress::default()),
+                        window_visible: window.is_visible(),
                         theme: Theme::load(),
                         queue_focus: None,
                         owned: false,
@@ -375,6 +385,18 @@ fn main() {
                         message: None,
                         progress: None,
                     };
+                    let owner = cx.weak_entity();
+                    window
+                        .observe_window_visibility(move |visibility, _, cx| {
+                            let _ = owner.update(cx, |p, cx| {
+                                p.window_visible = visibility.is_visible();
+                                if p.window_visible {
+                                    p.refresh_progress(cx);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
                     Player::tick(cx);
                     player.request(Action::Start, cx);
                     player
