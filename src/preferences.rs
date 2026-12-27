@@ -31,8 +31,19 @@ pub fn save_on_screen_keyboard(enabled: bool) -> io::Result<()> {
 }
 
 pub struct ReceiverName {
-    pub advertised: String,
+    default: String,
+    custom: Option<String>,
     pub legacy: String,
+}
+
+pub const DEVICE_NAME_LIMIT: usize = 64;
+
+fn valid_device_name(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()
+        && value.chars().count() <= DEVICE_NAME_LIMIT
+        && !value.chars().any(char::is_control))
+    .then_some(value)
 }
 
 impl ReceiverName {
@@ -42,42 +53,68 @@ impl ReceiverName {
             return None;
         }
         Some(Self {
-            advertised: format!("Phonaris {}", suffix[..6].to_ascii_uppercase()),
+            default: format!("Phonaris {}", suffix[..6].to_ascii_uppercase()),
+            custom: None,
             legacy: saved,
         })
     }
 
+    pub fn advertised(&self) -> &str {
+        self.custom.as_deref().unwrap_or(&self.default)
+    }
+
+    pub fn save_custom(&mut self, value: &str) -> io::Result<()> {
+        let value = valid_device_name(value).ok_or(io::ErrorKind::InvalidInput)?;
+        let dir = directory().ok_or(io::ErrorKind::NotFound)?;
+        fs::create_dir_all(&dir)?;
+        let file = tempfile::NamedTempFile::new_in(&dir)?;
+        io::Write::write_all(&mut file.as_file(), value.as_bytes())?;
+        file.persist(dir.join("device-name"))?;
+        self.custom = Some(value.to_owned());
+        Ok(())
+    }
+
     pub fn active(&self, reported: Option<&str>) -> Option<&str> {
         let reported = reported?;
-        [self.advertised.as_str(), self.legacy.as_str()]
-            .into_iter()
-            .find(|name| *name == reported)
+        [
+            self.advertised(),
+            self.default.as_str(),
+            self.legacy.as_str(),
+        ]
+        .into_iter()
+        .find(|name| *name == reported)
     }
 }
 
 pub fn receiver_name() -> Option<ReceiverName> {
-    if env::var_os("PHONARIS_DEMO").is_some() {
-        return None;
-    }
-    if let Some(name) = ReceiverName::from_saved(read("receiver-name")) {
-        return Some(name);
-    }
-    let mut random = [0; 8];
-    getrandom::fill(&mut random).ok()?;
-    let name = format!("Phonaris {:016x}", u64::from_ne_bytes(random));
-    write("receiver-name", &name).ok()?;
-    ReceiverName::from_saved(name)
+    let mut name = if env::var_os("PHONARIS_DEMO").is_some() {
+        ReceiverName {
+            default: "Phonaris".into(),
+            custom: None,
+            legacy: "Phonaris Demo".into(),
+        }
+    } else if let Some(name) = ReceiverName::from_saved(read("receiver-name")) {
+        name
+    } else {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).ok()?;
+        let name = format!("Phonaris {:016x}", u64::from_ne_bytes(random));
+        write("receiver-name", &name).ok()?;
+        ReceiverName::from_saved(name)?
+    };
+    name.custom = valid_device_name(&read("device-name")).map(str::to_owned);
+    Some(name)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ReceiverName;
+    use super::{DEVICE_NAME_LIMIT, ReceiverName, valid_device_name};
 
     #[test]
     fn existing_receiver_keeps_a_short_stable_name() {
         let name =
             ReceiverName::from_saved("Phonaris 12ab34cd56ef7890".into()).expect("saved name");
-        assert_eq!(name.advertised, "Phonaris 12AB34");
+        assert_eq!(name.advertised(), "Phonaris 12AB34");
     }
 
     #[test]
@@ -88,5 +125,26 @@ mod tests {
             assert_eq!(name.active(Some(reported)), Some(reported));
         }
         assert_eq!(name.active(Some("Phonaris 12ab34ef56ab7890")), None);
+    }
+
+    #[test]
+    fn custom_receiver_name_accepts_spaces_and_unicode_and_rejects_invalid_input() {
+        assert_eq!(
+            valid_device_name("  Living Room 🎵 "),
+            Some("Living Room 🎵")
+        );
+        for invalid in ["   ", "Living\nRoom", &"a".repeat(DEVICE_NAME_LIMIT + 1)] {
+            assert_eq!(valid_device_name(invalid), None);
+        }
+    }
+
+    #[test]
+    fn custom_receiver_name_is_used_for_advertising_and_exact_matching() {
+        let mut name =
+            ReceiverName::from_saved("Phonaris 12ab34cd56ef7890".into()).expect("saved name");
+        name.custom = Some("Living Room".into());
+        assert_eq!(name.advertised(), "Living Room");
+        assert_eq!(name.active(Some("Living Room")), Some("Living Room"));
+        assert_eq!(name.active(Some("living room")), None);
     }
 }

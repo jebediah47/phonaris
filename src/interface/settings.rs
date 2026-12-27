@@ -1,5 +1,6 @@
 use super::*;
 use soloist::{Quality, Volume};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
@@ -56,9 +57,14 @@ fn stream_quality(state: Option<&Playback>) -> String {
     .into()
 }
 
+fn append_device_name(draft: &mut String, input: &str) {
+    let remaining = preferences::DEVICE_NAME_LIMIT.saturating_sub(draft.chars().count());
+    draft.extend(input.chars().filter(|c| !c.is_control()).take(remaining));
+}
+
 impl Player {
     fn settings_categories(&self) -> impl Iterator<Item = SettingsPage> {
-        let connected = matches!(self.screen, Screen::Player(_));
+        let connected = matches!(self.screen, Screen::Player(_)) || self.owned;
         [Appearance, Audio, Display, Connection, Storage, About]
             .into_iter()
             .filter(move |page| connected || *page != Connection)
@@ -421,7 +427,11 @@ impl Player {
                 } else {
                     "An external Soloist receiver is running."
                 }),
-                t.hint().child("Connected"),
+                t.hint().child(if matches!(self.screen, Screen::Player(_)) {
+                    "Connected"
+                } else {
+                    "Waiting for Spotify"
+                }),
             ))
             .when_some(self.receiver_name.as_ref(), |d, name| {
                 let active = match &self.screen {
@@ -429,11 +439,11 @@ impl Player {
                     _ => None,
                 };
                 let displayed = active.unwrap_or(if self.owned {
-                    &name.advertised
+                    name.advertised()
                 } else {
                     &name.legacy
                 });
-                d.child(self.setting_row("Device name", None, t.hint().child(displayed.to_owned())))
+                d.child(self.device_name_settings(displayed, cx))
             })
             .child(self.setting_row(
                 "Playlist library",
@@ -452,6 +462,127 @@ impl Player {
                     self.button("Change key", Choice::Request(Action::ChangeKey), cx),
                 ))
             })
+    }
+
+    fn device_name_settings(&self, name: &str, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        if let Some(draft) = &self.receiver_name_edit {
+            return col()
+                .p_2()
+                .gap_2()
+                .border_b_1()
+                .border_color(rgb(t.divider()))
+                .child(text(18.).child("Device name"))
+                .child(
+                    text(18.)
+                        .px_3()
+                        .py_2()
+                        .bg(rgb(t.selection()))
+                        .whitespace_normal()
+                        .child(format!("{draft}▏")),
+                )
+                .child(t.hint().child("Saving restarts the Spotify receiver."))
+                .child(
+                    row()
+                        .gap_2()
+                        .child(self.button("Save", Choice::SaveDeviceName, cx))
+                        .child(self.button("Cancel", Choice::CancelDeviceName, cx)),
+                );
+        }
+        self.setting_row(
+            "Device name",
+            None,
+            row()
+                .min_w_0()
+                .gap_2()
+                .child(t.hint().truncate().child(name.to_owned()))
+                .when(self.owned, |d| {
+                    d.child(
+                        self.button("Rename", Choice::EditDeviceName, cx)
+                            .flex_none(),
+                    )
+                }),
+        )
+    }
+
+    pub(super) fn edit_device_name(&mut self) {
+        if self.owned && self.progress.is_none() {
+            self.receiver_name_edit = self
+                .receiver_name
+                .as_ref()
+                .map(|n| n.advertised().to_owned());
+            self.preference_error = false;
+            self.message = None;
+        }
+    }
+
+    pub(super) fn cancel_device_name(&mut self) {
+        self.receiver_name_edit = None;
+        self.preference_error = false;
+        self.message = None;
+    }
+
+    pub(super) fn save_device_name(&mut self, cx: &mut Context<Self>) {
+        if !self.owned || self.progress.is_some() {
+            return;
+        }
+        let (Some(draft), Some(name)) = (&self.receiver_name_edit, &mut self.receiver_name) else {
+            return;
+        };
+        if draft.trim() == name.advertised() {
+            self.cancel_device_name();
+            return;
+        }
+        match name.save_custom(draft) {
+            Ok(()) => {
+                let name = name.advertised().to_owned();
+                self.cancel_device_name();
+                self.request(Action::Rename(name), cx);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                self.message = Some("Enter a device name of 1–64 characters.".into());
+            }
+            Err(_) => self.preference_error = true,
+        }
+    }
+
+    pub(super) fn handle_device_name_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(draft) = &mut self.receiver_name_edit else {
+            return false;
+        };
+        let key = &event.keystroke;
+        let command = key.modifiers.control || key.modifiers.platform;
+        match key.key.as_str() {
+            "escape" | "browserback" if !event.is_held => self.cancel_device_name(),
+            key if selects(key) && !event.is_held => self.save_device_name(cx),
+            "a" if command => draft.clear(),
+            "v" if command => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    append_device_name(draft, &text);
+                }
+            }
+            "backspace" => {
+                if let Some((index, _)) = draft.grapheme_indices(true).next_back() {
+                    draft.truncate(index);
+                }
+            }
+            "space" if !command => append_device_name(draft, " "),
+            input if !command && !key.modifiers.function => {
+                if let Some(text) = key
+                    .key_char
+                    .as_deref()
+                    .or_else(|| (input.chars().count() == 1).then_some(input))
+                {
+                    append_device_name(draft, text);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     fn storage_settings(&self, cx: &mut Context<Self>) -> Div {
