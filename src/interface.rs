@@ -1,31 +1,34 @@
 use super::*;
 use display::display_title;
 use gpui::{Div, FontWeight, ObjectFit, Stateful, StyledImage, relative, rems};
-use soloist::{Quality, Volume};
 use theme::{Theme::*, artwork, photo};
+
+mod settings;
+use settings::SettingsPage;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Welcome,
-    Appearance,
+    ChooseTheme,
     Setup,
     Playing,
     Home,
-    Settings,
-    Audio,
-    Display,
-    Connection,
-    About,
-    Storage,
+    Settings(SettingsPage),
     Library,
     Playlist,
 }
+
+impl Page {
+    pub const SETTINGS: Self = Self::Settings(SettingsPage::Appearance);
+}
+
 use Page::*;
 #[derive(Clone)]
 pub enum Choice {
     Go(Page),
     Back,
     Theme(Theme),
+    SettingsSection(SettingsPage),
     Request(Action),
     Queue,
     Dim,
@@ -44,26 +47,6 @@ pub enum Choice {
     OnScreenKeyboard,
     Fullscreen,
 }
-fn stream_quality(state: Option<&Playback>) -> String {
-    let Some(state) = state else {
-        return "Waiting for Spotify".into();
-    };
-    match state.quality {
-        Quality::Low => "Low",
-        Quality::Normal => "Normal",
-        Quality::High => "High",
-        Quality::VeryHigh => "Very high",
-        Quality::Lossless => {
-            if let Some(depth) = state.source_bit_depth {
-                return format!("Lossless · {depth}-bit source");
-            }
-            "Lossless"
-        }
-        Quality::Unknown => "Unavailable",
-    }
-    .into()
-}
-
 fn selects(key: &str) -> bool {
     matches!(key, "enter" | "return" | "select")
 }
@@ -154,6 +137,13 @@ impl Player {
     }
 
     pub fn navigate(&mut self, page: Page) {
+        if matches!(page, Settings(_)) && !matches!(self.page, Settings(_)) {
+            self.settings_return = match self.page {
+                Setup => Setup,
+                Home | Playlist => Home,
+                _ => Playing,
+            };
+        }
         if self.page == Playlist && page != Playlist {
             self.playlist_view = None;
             if self.playlist_playback.take().is_some() {
@@ -166,7 +156,7 @@ impl Player {
         self.queue_focus = None;
         self.cursor = if page == Playing {
             2
-        } else if page == Appearance {
+        } else if page == ChooseTheme {
             Theme::ALL
                 .iter()
                 .position(|t| *t == self.theme)
@@ -179,21 +169,18 @@ impl Player {
 
     fn choose(&mut self, item: Choice, window: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
-        let connected = matches!(self.screen, Screen::Player(_));
         match item {
             Choice::Back => {
                 if self.page == Playlist {
                     self.close_playlist();
+                } else if let Settings(section) = self.page {
+                    self.back_from_settings(section);
                 } else if self.queue_focus.take().is_none() {
                     self.navigate(match self.page {
                         Setup if matches!(self.screen, Screen::Connect | Screen::Checking) => Setup,
-                        Setup => Appearance,
-                        Appearance if !connected && !matches!(self.screen, Screen::Connect) => {
-                            Welcome
-                        }
-                        Settings if !connected => Setup,
+                        Setup => ChooseTheme,
+                        ChooseTheme => Welcome,
                         Library => Home,
-                        Appearance | Audio | Display | Connection | About | Storage => Settings,
                         Playing => Home,
                         Welcome => Welcome,
                         _ => Playing,
@@ -201,10 +188,13 @@ impl Player {
                 }
             }
             Choice::Go(page) => self.navigate(page),
+            Choice::SettingsSection(section) => self.open_settings_section(section),
             Choice::Theme(t) => {
                 self.theme = t;
                 self.preference_error = t.save().is_err();
-                self.navigate(if connected { Playing } else { Setup });
+                if self.page == ChooseTheme {
+                    self.navigate(Setup);
+                }
             }
             Choice::Request(a) => {
                 self.request(a, cx);
@@ -352,19 +342,6 @@ impl Player {
         {
             self.keyboard_focus = true;
         }
-        if self.keyboard_focus && (key == "space" || selects(key)) {
-            let keyboard_toggle_focused = self
-                .choices
-                .borrow()
-                .get(self.cursor)
-                .is_some_and(|(choice, _)| matches!(choice, Choice::OnScreenKeyboard));
-            if keyboard_toggle_focused {
-                if !e.is_held {
-                    self.choose(Choice::OnScreenKeyboard, w, cx);
-                }
-                return;
-            }
-        }
         if key == "v"
             && (k.modifiers.platform || k.modifiers.control)
             && matches!(self.screen, Screen::Key)
@@ -380,14 +357,19 @@ impl Player {
         if self.page == Playlist && self.handle_playlist_key(key, w, cx) {
             return;
         }
+        if let Settings(section) = self.page
+            && self.handle_settings_key(section, e, w, cx)
+        {
+            return;
+        }
         if let Screen::Player(s) = &self.screen {
             match key {
                 "space" => return self.request(Action::Control(Self::toggle(s)), cx),
                 "r" => return self.request(Action::Check, cx),
-                "s" => return self.navigate(Settings),
+                "s" => return self.navigate(Page::SETTINGS),
                 "h" if self.page == Playlist => return self.close_playlist(),
                 "h" => return self.navigate(Home),
-                "t" => return self.navigate(Appearance),
+                "t" => return self.navigate(Page::SETTINGS),
                 "q" => {
                     let index = s.index;
                     if self.page != Playing {
@@ -486,7 +468,7 @@ impl Player {
                             .child("High fidelity. Low overhead."),
                     )
                     .child(
-                        self.primary("Get Started", Choice::Go(Appearance), cx)
+                        self.primary("Get Started", Choice::Go(ChooseTheme), cx)
                             .w(px((w * 0.18).max(145.)))
                             .min_h(px(h * 0.085)),
                     )
@@ -500,7 +482,7 @@ impl Player {
             )
     }
 
-    fn appearance(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+    fn choose_theme(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let side = (w * 0.88 - 36.) / 3.;
         let style = t.style();
@@ -843,7 +825,7 @@ impl Player {
                     .when(self.owned, |d| {
                         d.child(button("Stop and change key", Action::ChangeKey, cx))
                     })
-                    .child(self.button("⚙   Settings", Choice::Go(Settings), cx));
+                    .child(self.button("⚙   Settings", Choice::Go(Page::SETTINGS), cx));
             }
             Screen::Unavailable => {
                 body = body
@@ -868,268 +850,6 @@ impl Player {
             .child(actions)
             .when(t == Millennium && w >= 940., |d| d.child(t.brand()));
         self.deck(body, footer, w, h)
-    }
-
-    fn settings(
-        &self,
-        s: Option<&Playback>,
-        width: f32,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let t = self.theme;
-        let style = t.style();
-        let height = f32::from(window.viewport_size().height);
-        let mut content = col().gap_4();
-        let title = match self.page {
-            Settings => {
-                let mut menu = col().flex_1().gap_1();
-                for (page, name, value) in [
-                    (Appearance, "Appearance", self.theme.name().to_owned()),
-                    (Audio, "Audio", stream_quality(s)),
-                    (
-                        Display,
-                        "Display",
-                        if self.dim {
-                            "Dim after 10 min"
-                        } else {
-                            "Always on"
-                        }
-                        .into(),
-                    ),
-                    (Connection, "Connection", "Spotify connected".into()),
-                    (Storage, "Storage", "Artwork cache".into()),
-                    (About, "About", "Phonaris & Soloist".into()),
-                ] {
-                    if page == Connection && s.is_none() {
-                        continue;
-                    }
-                    let focused = self.keyboard_focus && self.cursor == self.choices.borrow().len();
-                    menu = menu.child(
-                        self.target(Choice::Go(page), cx)
-                            .justify_between()
-                            .px_4()
-                            .h(rems(3.05))
-                            .border_b_1()
-                            .when(!focused, |d| {
-                                d.border_color(gpui::transparent_black()).child(
-                                    div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .w_full()
-                                        .h(px(1.))
-                                        .bg(rgb(t.divider())),
-                                )
-                            })
-                            .when(focused, |d| d.bg(rgb(t.selection())))
-                            .child(text(19.).child(name))
-                            .child(t.hint().child(format!("{value}    ›"))),
-                    );
-                }
-                content = content.child(row().gap_10().child(menu).when(width >= 840., |d| {
-                    d.child(
-                        col()
-                            .w(relative(0.39))
-                            .gap_3()
-                            .child(
-                                t.device()
-                                    .w_full()
-                                    .h(px((width * 0.27).min(height * 0.52)))
-                                    .object_fit(ObjectFit::Cover),
-                            )
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(text(20.).child(format!("{} Hi-Fi", self.theme.name())))
-                                    .child(
-                                        t.hint()
-                                            .text_color(rgb(style.active))
-                                            .child(self.theme.year()),
-                                    ),
-                            )
-                            .child(t.hint().child("Saved on this device for all accounts.")),
-                    )
-                }));
-                "Settings"
-            }
-            Audio => {
-                if let Some(volume) = s.and_then(|s| s.volume) {
-                    let adjust = |delta: i16| {
-                        let level = (i16::from(volume.into_inner()) + delta).clamp(0, 100);
-                        let v = Volume::try_new(level as u8).expect("clamped volume");
-                        Choice::Request(Action::Control(Control::SetVolume(v)))
-                    };
-                    content = content.child(
-                        row()
-                            .gap_3()
-                            .child(text(20.).child("Output volume"))
-                            .child(self.button("−", adjust(-5), cx))
-                            .child(text(20.).child(format!("{volume}%")))
-                            .child(self.button("+", adjust(5), cx)),
-                    );
-                }
-                let receiver = if self.owned {
-                    "Phonaris"
-                } else {
-                    "your Soloist receiver"
-                };
-                content=content.child(col().p_4().gap_1().bg(rgb(t.selection()))
-                    .child(t.hint().child("Current stream"))
-                    .child(text(28.).text_color(rgb(style.active)).child(stream_quality(s))))
-                    .child(text(20.).child("Change quality in Spotify Connect"))
-                    .child(t.hint().child(format!("1. Play a song in Spotify on your phone. Open Devices and select {receiver}.")))
-                    .child(t.hint().child("2. Tap Change quality settings and choose an available level."))
-                    .child(t.hint().child("This readout updates when Soloist reports a new stream quality."));
-                "Audio"
-            }
-            Display => {
-                content = content
-                    .child(row().child(self.button(
-                        if self.on_screen_keyboard {
-                            "On-screen keyboard · On"
-                        } else {
-                            "On-screen keyboard · Off"
-                        },
-                        Choice::OnScreenKeyboard,
-                        cx,
-                    )))
-                    .child(
-                        row()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(self.button(
-                                if window.is_fullscreen() {
-                                    "Exit full screen"
-                                } else {
-                                    "Full screen"
-                                },
-                                Choice::Fullscreen,
-                                cx,
-                            ))
-                            .child(self.button(
-                                if self.dim {
-                                    "Dim after 10 min   ✓"
-                                } else {
-                                    "Dim after 10 min"
-                                },
-                                Choice::Dim,
-                                cx,
-                            )),
-                    );
-                "Display"
-            }
-            Library => {
-                let library = &self.library;
-                let demo = std::env::var_os("PHONARIS_DEMO").is_some();
-                if library.linked {
-                    content = content
-                        .child(text(22.).child("Spotify library linked"))
-                        .child(t.hint().child("Anyone using this receiver can browse these playlists. Unlink to remove playlist access from this device."));
-                } else if !demo {
-                    content = content
-                        .child(t.hint().child("Soloist handles playback. To see your full library, create a Spotify Web API app and add this redirect URI."))
-                        .child(text(20.).font_family(t.style().clock).text_color(rgb(style.active)).child("http://127.0.0.1:8888/callback"))
-                        .child(t.hint().child("Paste the app’s Client ID here. Keep the client secret private. Approve access on this computer using the same account as Spotify Connect."));
-                }
-                let mut actions = row().gap_3().flex_wrap();
-                if library.waiting {
-                    actions = actions.child(self.button("Cancel sign-in", Choice::CancelLogin, cx));
-                } else if library.busy.is_none() {
-                    if library.linked {
-                        actions = actions
-                            .child(self.button("Refresh playlists", Choice::LoadPlaylists(0), cx))
-                            .child(self.button("Unlink library", Choice::UnlinkLibrary, cx));
-                    } else {
-                        if !demo {
-                            actions = actions.child(self.button(
-                                "Paste client ID",
-                                Choice::PasteClient,
-                                cx,
-                            ));
-                        }
-                        if demo || library.client.is_some() {
-                            let label = if demo {
-                                "Link demo library"
-                            } else {
-                                "Copy sign-in link"
-                            };
-                            actions = actions.child(self.primary(label, Choice::LinkLibrary, cx));
-                        }
-                    }
-                }
-                content = content
-                    .child(actions)
-                    .when_some(library.message, |d, msg| d.child(t.hint().child(msg)));
-                "Playlist library"
-            }
-            Connection => {
-                content = content
-                    .child(
-                        text(22.)
-                            .text_color(rgb(style.active))
-                            .child("●   Spotify connected"),
-                    )
-                    .child(t.hint().child(if self.owned {
-                        "Phonaris manages this Soloist receiver."
-                    } else {
-                        "An external Soloist receiver is running. Stop it before changing the key."
-                    }))
-                    .when_some(self.receiver_name.as_ref(), |d, name| {
-                        d.child(t.hint().child(format!("Spotify Connect name · {name}")))
-                    })
-                    .child(
-                        row()
-                            .gap_3()
-                            .flex_wrap()
-                            .child(self.button("Playlist library", Choice::Go(Library), cx))
-                            .child(self.button("Refresh", Choice::Request(Action::Check), cx))
-                            .when(self.owned, |d| {
-                                d.child(self.button(
-                                    "Stop and change key",
-                                    Choice::Request(Action::ChangeKey),
-                                    cx,
-                                ))
-                            }),
-                    );
-                "Connection"
-            }
-            Storage => {
-                content = content
-                    .child(text(22.).child("Artwork cache"))
-                    .child(t.hint().child("Phonaris reuses covers for up to 24 hours and keeps up to 128 MB on disk."))
-                    .child(row().child(self.button("Clear cache", Choice::ClearCache, cx)))
-                    .child(t.hint().child(if self.clearing { "Clearing artwork…" } else {
-                        self.cache_message.unwrap_or("Covers download again as needed. Your music and settings stay unchanged.")
-                    }));
-                "Storage"
-            }
-            About => {
-                content=content.child(t.brand()).child(text(22.).child(concat!("Phonaris   ",env!("CARGO_PKG_VERSION"))))
-                    .child(t.hint().child("A native Hi-Fi interface for Spotify Connect. Built with Rust and GPUI for Apple Silicon macOS and x86-64 Linux."))
-                    .child(text(22.).mt_3().child("Spotify Soloist"))
-                    .child(t.hint().child("Spotify’s local receiver handles sign-in, streaming and audio output. Phonaris sends playback commands over a local WebSocket. Soloist requires Spotify Premium."));
-                "About"
-            }
-            _ => unreachable!(),
-        };
-        let heading = t.heading(title, width * 0.82, (width * 0.043).clamp(28., 78.));
-        let footer = row()
-            .child(self.button("←  Back", Choice::Back, cx))
-            .when(s.is_some(), |d| {
-                d.child(self.button("Now playing", Choice::Go(Playing), cx))
-            })
-            .when(t != Contemporary && width > 660., |d| {
-                d.child(div().flex_1()).child(t.brand())
-            });
-        self.deck(
-            col()
-                .gap_4()
-                .when(self.page != Display || height >= 160., |d| d.child(heading))
-                .child(content),
-            footer,
-            width,
-            height,
-        )
     }
 }
 
@@ -1171,15 +891,15 @@ impl Render for Player {
         let body = match (&self.screen, self.page) {
             (Screen::Player(s), Playing) => self.receiver(s, width, height, cx),
             (_, Welcome) => self.welcome(width, height, cx),
+            (Screen::Player(_) | Screen::Connect, Settings(section)) => {
+                self.settings(section, window, cx)
+            }
             (Screen::Player(_), Playlist) => self.playlist_page(width, height, cx),
             _ => {
                 let content = match (&self.screen, self.page) {
-                    (_, Appearance) => self.appearance(width, height, cx),
+                    (_, ChooseTheme) => self.choose_theme(width, height, cx),
                     (Screen::Player(s), Home) => self.home(s, width, height, cx),
-                    (Screen::Player(s), _) => self.settings(Some(s), width, window, cx),
-                    (Screen::Connect, Settings | About | Audio | Display | Storage) => {
-                        self.settings(None, width, window, cx)
-                    }
+                    (Screen::Player(_), Library) => self.library_page(width, height, cx),
                     _ => self.setup(width, height, cx),
                 };
                 div().size_full().child(
@@ -1201,7 +921,11 @@ impl Render for Player {
             });
         }
         if self.cursor >= self.choices.borrow().len() {
-            self.cursor = 0;
+            self.cursor = if let Settings(section) = self.page {
+                self.settings_category_index(section)
+            } else {
+                0
+            };
         }
         root.child(body).when(
             self.dim && self.last_input.elapsed().as_secs() >= 600,
