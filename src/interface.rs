@@ -1162,7 +1162,7 @@ impl Render for Player {
             (width / 1152.).min(height / 648.).max(1.)
         };
         window.set_rem_size(px(16. * zoom));
-        self.load_art(cx);
+        self.retain_art(cx);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
         let root = self

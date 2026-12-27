@@ -279,7 +279,11 @@ pub fn demo(offset: usize) -> Playlists {
     .skip(offset)
     .take(LIMIT)
     .filter_map(|(i, name)| {
-        playlist(&serde_json::json!({"uri":format!("spotify:playlist:demo{i}"),"name":name}))
+        playlist(&serde_json::json!({
+            "uri":format!("spotify:playlist:demo{i}"),
+            "name":name,
+            "images":[{"url":format!("https://i.scdn.co/image/demo{i}")}]
+        }))
     })
     .collect();
     Playlists {
