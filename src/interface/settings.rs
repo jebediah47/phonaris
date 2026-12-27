@@ -424,7 +424,16 @@ impl Player {
                 t.hint().child("Connected"),
             ))
             .when_some(self.receiver_name.as_ref(), |d, name| {
-                d.child(self.setting_row("Device name", None, t.hint().child(name.clone())))
+                let active = match &self.screen {
+                    Screen::Player(state) => name.active(state.active_device.as_deref()),
+                    _ => None,
+                };
+                let displayed = active.unwrap_or(if self.owned {
+                    &name.advertised
+                } else {
+                    &name.legacy
+                });
+                d.child(self.setting_row("Device name", None, t.hint().child(displayed.to_owned())))
             })
             .child(self.setting_row(
                 "Playlist library",

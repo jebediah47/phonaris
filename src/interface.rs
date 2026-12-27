@@ -67,6 +67,13 @@ pub fn text(size: f32) -> Div {
         .line_height(rems(size * 1.35 / 16.))
 }
 impl Theme {
+    pub fn settings_icon(self, size: f32) -> gpui::Svg {
+        gpui::svg()
+            .data(include_bytes!("../assets/settings.svg"))
+            .size(px(size))
+            .text_color(rgb(self.style().text))
+    }
+
     fn hint(self) -> Div {
         text(if self == Millennium { 14. } else { 16. }).text_color(rgb(self.style().secondary))
     }
@@ -849,7 +856,9 @@ impl Player {
                     .child(t.hint().text_center().child(if self.owned {
                         format!(
                             "Open Spotify on the same network and choose {} in Devices.",
-                            self.receiver_name.as_deref().unwrap_or("Phonaris")
+                            self.receiver_name
+                                .as_ref()
+                                .map_or("Phonaris", |name| name.advertised.as_str())
                         )
                     } else {
                         "Choose your Soloist receiver in Spotify’s devices menu.".to_owned()
@@ -863,7 +872,7 @@ impl Player {
                     .when(self.owned, |d| {
                         d.child(button("Stop and change key", Action::ChangeKey, cx))
                     })
-                    .child(self.button("⚙   Settings", Choice::Go(Page::SETTINGS), cx));
+                    .child(self.button("Settings", Choice::Go(Page::SETTINGS), cx));
             }
             Screen::Unavailable => {
                 body = body
