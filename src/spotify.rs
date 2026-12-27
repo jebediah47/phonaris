@@ -346,7 +346,7 @@ pub async fn playlist_items(
     playlist: &SpotifyUri,
     offset: usize,
 ) -> Result<(Vec<PlaylistItem>, Option<usize>, Option<usize>)> {
-    let data = request_playlist_items(access, playlist, offset, TRACK_LIMIT).await?;
+    let data = request_playlist_items(access, playlist, offset, TRACK_LIMIT, "").await?;
     let (items, next) = playlist_items_page(&data, offset)?;
     Ok((items, next, page_total(&data)))
 }
@@ -392,13 +392,15 @@ async fn request_playlist_items(
     playlist: &SpotifyUri,
     offset: usize,
     limit: usize,
+    fields: &str,
 ) -> Result<Value> {
     let id = playlist
         .strip_prefix("spotify:playlist:")
         .filter(|id| id.bytes().all(|c| c.is_ascii_alphanumeric()))
         .ok_or(INVALID)?;
-    let endpoint =
-        format!("https://api.spotify.com/v1/playlists/{id}/items?limit={limit}&offset={offset}");
+    let endpoint = format!(
+        "https://api.spotify.com/v1/playlists/{id}/items?limit={limit}&offset={offset}{fields}"
+    );
     request(
         &endpoint,
         "--header",
@@ -427,12 +429,53 @@ impl TrackOrder {
         self.total.is_some_and(|total| self.uris.len() >= total)
     }
 
+    pub fn contains(&self, track: Option<&SpotifyUri>) -> bool {
+        track.is_some() && self.uris.iter().any(|uri| uri.as_ref() == track)
+    }
+
+    pub fn starts_with_track(&self, track: Option<&SpotifyUri>) -> bool {
+        match self.selected {
+            Some(index) => {
+                track.is_some() && self.uris.get(index).and_then(Option::as_ref) == track
+            }
+            None => self.contains(track),
+        }
+    }
+
+    pub fn follow(
+        &mut self,
+        previous: Option<usize>,
+        track: Option<&SpotifyUri>,
+        skip: Option<isize>,
+    ) {
+        self.selected = previous.and_then(|index| {
+            let neighbor = |step| {
+                index.checked_add_signed(step).filter(|&i| {
+                    track.is_some() && self.uris.get(i).and_then(Option::as_ref) == track
+                })
+            };
+            match skip {
+                Some(step) => neighbor(step),
+                // External changes don't tell us which way playback moved.
+                None => neighbor(-1).xor(neighbor(1)),
+            }
+        });
+    }
+
     pub fn position(&self, track: Option<&SpotifyUri>) -> Option<(usize, usize)> {
         let track = track?;
         let index = self
             .selected
             .filter(|&index| self.uris.get(index).and_then(Option::as_ref) == Some(track))
-            .or_else(|| self.uris.iter().position(|uri| uri.as_ref() == Some(track)))?;
+            .or_else(|| {
+                let mut matches = self
+                    .uris
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, uri)| uri.as_ref() == Some(track));
+                let (index, _) = matches.next()?;
+                matches.next().is_none().then_some(index)
+            })?;
         let total = self.total?;
         (index < total).then_some((index, total))
     }
@@ -457,7 +500,14 @@ pub async fn source_page(
         )
         .await?
     } else {
-        request_playlist_items(access, source, offset, TRACK_LIMIT).await?
+        request_playlist_items(
+            access,
+            source,
+            offset,
+            100,
+            "&fields=total,items(item(uri),track(uri))",
+        )
+        .await?
     };
     source_items(&data, album.is_some(), offset)
 }
@@ -512,8 +562,8 @@ pub async fn start_playlist_item(
     position: usize,
     item: &SpotifyUri,
     receiver_still_active: impl FnOnce() -> bool,
-) -> Result<()> {
-    let row = request_playlist_items(access, playlist, position, 1).await?;
+) -> Result<Option<usize>> {
+    let row = request_playlist_items(access, playlist, position, 1, "").await?;
     if row["items"]
         .as_array()
         .and_then(|items| items.first())
@@ -524,7 +574,8 @@ pub async fn start_playlist_item(
         return Err(PLAYLIST_CHANGED);
     }
     let body = playlist_playback_body(playlist, position);
-    start_on_receiver(access, device, &body, receiver_still_active).await
+    start_on_receiver(access, device, &body, receiver_still_active).await?;
+    Ok(page_total(&row))
 }
 
 pub async fn start_queue(
@@ -679,6 +730,45 @@ mod tests {
             assert_eq!(order.position(Some(&track)), Some((16, 128)));
             assert_eq!(order.position(None), None);
         }
+    }
+
+    #[test]
+    fn late_page_keeps_the_absolute_index() {
+        let track = SpotifyUri::try_new("spotify:track:last").expect("track");
+        let data = serde_json::json!({"total":10000, "items":[{"item":{"uri":track}}]});
+        let (page, total) = source_items(&data, false, 9999).expect("last page");
+        let mut order = TrackOrder {
+            uris: vec![None; 9999],
+            total: Some(total),
+            ..Default::default()
+        };
+        order.uris.extend(page);
+        assert_eq!(order.position(Some(&track)), Some((9999, 10000)));
+    }
+
+    #[test]
+    fn repeated_tracks_follow_the_previous_song_or_stay_unknown() {
+        let a = SpotifyUri::try_new("spotify:track:A").expect("track");
+        let b = SpotifyUri::try_new("spotify:track:B").expect("track");
+        let mut order = TrackOrder {
+            uris: vec![Some(a.clone()), Some(b.clone()), Some(a.clone())],
+            selected: Some(0),
+            ..Default::default()
+        };
+        assert!(order.contains(Some(&a)));
+        assert_eq!(order.position(Some(&a)), None);
+        order.total = Some(3);
+        assert_eq!(order.position(Some(&a)), Some((0, 3)));
+        assert!(!order.starts_with_track(Some(&b)));
+        assert!(order.starts_with_track(Some(&a)));
+        order.follow(Some(0), Some(&b), None);
+        assert_eq!(order.position(Some(&b)), Some((1, 3)));
+        order.follow(Some(1), Some(&a), Some(1));
+        assert_eq!(order.position(Some(&a)), Some((2, 3)));
+        order.follow(Some(1), Some(&a), Some(-1));
+        assert_eq!(order.position(Some(&a)), Some((0, 3)));
+        order.follow(Some(1), Some(&a), None);
+        assert_eq!(order.position(Some(&a)), None);
     }
 
     #[test]

@@ -244,7 +244,7 @@ impl Library {
                 this.update(cx, |p, cx| {
                     p.library.access = Some(tokens.clone());
                     if offset == 0 {
-                        p.library.now = Default::default();
+                        p.library.now.refresh();
                         p.update_now_playing(cx);
                         p.prefetch_liked_songs(cx);
                     }

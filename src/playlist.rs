@@ -530,7 +530,7 @@ impl Player {
         } else {
             tracks.total
         };
-        let order = total.map(|total| {
+        let mut order = {
             let (source, selected) = match start {
                 PlaybackStart::Item { position, .. } => (playlist.clone(), Some(position)),
                 PlaybackStart::Queue(_) => (None, None),
@@ -551,10 +551,10 @@ impl Player {
             spotify::TrackOrder {
                 source,
                 uris,
-                total: Some(total),
+                total,
                 selected,
             }
-        });
+        };
         if std::env::var_os("PHONARIS_DEMO").is_some() {
             let control = Control::QueueItem(first.clone());
             self.navigate(Page::Playing);
@@ -595,7 +595,7 @@ impl Player {
                         spotify::start_playlist_item(&tokens.access, &device, source, position, &uri, receiver_still_active).await
                     }
                     PlaybackStart::Queue(queue) => {
-                        spotify::start_queue(&tokens.access, &device, &queue, receiver_still_active).await
+                        spotify::start_queue(&tokens.access, &device, &queue, receiver_still_active).await.map(|()| None)
                     }
                 }
             }
@@ -607,8 +607,9 @@ impl Player {
                     && p.playlist_view.as_ref().is_some_and(|view| view.source.uri() == playlist.as_ref())
                 {
                     match result {
-                        Ok(()) => {
-                            p.library.started = order;
+                        Ok(verified_total) => {
+                            order.total = verified_total.or(order.total);
+                            p.library.started = Some(order);
                             p.update_now_playing(cx);
                             p.navigate(Page::Playing);
                             p.request(Action::Check, cx);

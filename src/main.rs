@@ -93,6 +93,7 @@ struct Player {
     cache_message: Option<&'static str>,
     covers: HashMap<CoverUrl, artwork::Cover>,
     visible_covers: Rc<RefCell<HashSet<CoverUrl>>>,
+    pending_skip: Option<isize>,
     requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
     key: Option<ApiKey>,
@@ -144,9 +145,15 @@ impl Player {
             Action::ChangeKey => "Stopping the Phonaris receiver…",
             Action::Check | Action::Control(_) => "Checking playback…",
         };
+        let skip = match action {
+            Action::Control(Control::Previous) => Some(-1),
+            Action::Control(Control::Next) => Some(1),
+            _ => None,
+        };
         if self.requests.try_send((action, self.key.take())).is_err() {
             return;
         }
+        self.pending_skip = skip;
         self.progress = Some(label);
         self.message = None;
         cx.notify();
@@ -253,6 +260,9 @@ impl Player {
                         let entering = !matches!(player.screen, Screen::Player(_));
                         player.apply_update(requested, owned, result, cx);
                         player.update_now_playing(cx);
+                        if requested {
+                            player.pending_skip = None;
+                        }
                         if entering && matches!(player.screen, Screen::Player(_)) {
                             player.library.fetch(0, None, cx);
                         }
@@ -471,6 +481,7 @@ fn main() {
                         cache_message: None,
                         covers: Default::default(),
                         visible_covers: Default::default(),
+                        pending_skip: None,
                         requests,
                         screen: Screen::Checking,
                         key: None,
