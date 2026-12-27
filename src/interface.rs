@@ -1,5 +1,6 @@
 use super::*;
 use gpui::{Div, FontWeight, ObjectFit, Stateful, StyledImage, relative, rems};
+use soloist::{Quality, Volume};
 use theme::{artwork, photo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,7 @@ pub enum Page {
     Playing,
     Home,
     Settings,
+    Audio,
     Display,
     Connection,
     About,
@@ -30,6 +32,26 @@ pub enum Choice {
 }
 const MINT: u32 = 0x96d9bd;
 const MUTED: u32 = 0xb7c0bd;
+fn stream_quality(state: Option<&Playback>) -> String {
+    let Some(state) = state else {
+        return "Waiting for Spotify".into();
+    };
+    match state.quality {
+        Quality::Low => "Low",
+        Quality::Normal => "Normal",
+        Quality::High => "High",
+        Quality::VeryHigh => "Very high",
+        Quality::Lossless => {
+            if let Some(depth) = state.source_bit_depth {
+                return format!("Lossless · {depth}-bit source");
+            }
+            "Lossless"
+        }
+        Quality::Unknown => "Unavailable",
+    }
+    .into()
+}
+
 fn selects(key: &str) -> bool {
     matches!(key, "enter" | "return" | "select")
 }
@@ -85,7 +107,7 @@ impl Player {
                             Welcome
                         }
                         Settings if !connected => Setup,
-                        Appearance | Display | Connection | About => Settings,
+                        Appearance | Audio | Display | Connection | About => Settings,
                         Playing if window.viewport_size().width >= px(840.) => Home,
                         Welcome => Welcome,
                         _ => Playing,
@@ -410,6 +432,7 @@ impl Player {
                 let mut menu = col().flex_1().gap_1();
                 for (page, name, value) in [
                     (Appearance, "Appearance", self.theme.name().to_owned()),
+                    (Audio, "Audio", stream_quality(s)),
                     (
                         Display,
                         "Display",
@@ -452,6 +475,36 @@ impl Player {
                     )
                 }));
                 "Settings"
+            }
+            Audio => {
+                if let Some(volume) = s.and_then(|s| s.volume) {
+                    let adjust = |delta: i16| {
+                        let level = (i16::from(volume.into_inner()) + delta).clamp(0, 100);
+                        let v = Volume::try_new(level as u8).expect("clamped volume");
+                        Choice::Request(Action::Control(Control::SetVolume(v)))
+                    };
+                    content = content.child(
+                        row()
+                            .gap_3()
+                            .child(text(20.).child("Output volume"))
+                            .child(self.button("−", adjust(-5), cx))
+                            .child(text(20.).child(format!("{volume}%")))
+                            .child(self.button("+", adjust(5), cx)),
+                    );
+                }
+                let receiver = if self.owned {
+                    "Phonaris"
+                } else {
+                    "your Soloist receiver"
+                };
+                content=content.child(col().p_4().gap_1().bg(rgb(0x202624))
+                    .child(hint().child("Current stream"))
+                    .child(text(28.).text_color(rgb(MINT)).child(stream_quality(s))))
+                    .child(text(20.).child("Change quality in Spotify Connect"))
+                    .child(hint().child(format!("1. Play a song in Spotify on your phone. Open Devices and select {receiver}.")))
+                    .child(hint().child("2. Tap Change quality settings and choose an available level."))
+                    .child(hint().child("This readout updates when Soloist reports a new stream quality."));
+                "Audio"
             }
             Display => {
                 content = content.child(
@@ -604,7 +657,7 @@ impl Render for Player {
                     (_, Appearance) => self.appearance(width, cx),
                     (Screen::Player(s), Home) => self.home(s, width, height, cx),
                     (Screen::Player(s), _) => self.settings(Some(s), width, window, cx),
-                    (Screen::Connect, Settings | About | Display) => {
+                    (Screen::Connect, Settings | About | Audio | Display) => {
                         self.settings(None, width, window, cx)
                     }
                     _ => self.setup(width, height, cx),
