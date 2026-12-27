@@ -41,6 +41,7 @@ fn serve(
     mut ws: WebSocket<TcpStream>,
     pair: bool,
     name: &str,
+    mut volume: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut title = "Orbit";
     let mut status = if env::var_os("PHONARIS_DEMO_ARTWORK").is_some() {
@@ -48,7 +49,6 @@ fn serve(
     } else {
         "playing"
     };
-    let mut volume = 65;
     let mut position = 258000;
     let send = |ws: &mut WebSocket<TcpStream>, event: Value| {
         ws.send(Message::Text(event.to_string().into()))
@@ -130,7 +130,14 @@ fn serve(
 }
 
 fn main() -> std::io::Result<()> {
-    let name = env::args().nth(1).unwrap_or_else(|| "Phonaris Demo".into());
+    let mut args = env::args().skip(1);
+    let name = args.next().unwrap_or_else(|| "Phonaris Demo".into());
+    let initial_volume = args
+        .next()
+        .map(|value| value.parse())
+        .transpose()
+        .map_err(std::io::Error::other)?
+        .unwrap_or(65);
     env::set_current_dir(env::var_os("PHONARIS_DEMO").expect("use scripts/demo"))?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     fs::write("ws.addr", "127.0.0.1")?;
@@ -139,7 +146,7 @@ fn main() -> std::io::Result<()> {
     let mut pair = fs::exists("setup")?;
     for stream in listener.incoming() {
         if let Ok(ws) = accept(stream?) {
-            let _ = serve(ws, pair, &name);
+            let _ = serve(ws, pair, &name, initial_volume);
             pair = false;
         }
     }

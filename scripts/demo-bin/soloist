@@ -7,9 +7,15 @@ case "${1:-}" in
         [ -n "$key" ] || exit 1
         touch key ;;
     --device-name)
-        [ "$#" -eq 4 ] && [ "$3" = --ws ] && [ "$4" = 127.0.0.1:0 ] || exit 1
+        [ "$#" -ge 4 ] && [ "$3" = --ws ] && [ "$4" = 127.0.0.1:0 ] || exit 1
         [ -f key ] || exit 1
-        exec "$PHONARIS_DEMO_RECEIVER" "$2" ;;
+        case "$#" in
+            4) exec "$PHONARIS_DEMO_RECEIVER" "$2" ;;
+            6)
+                [ "$5" = --initial-volume ] || exit 1
+                exec "$PHONARIS_DEMO_RECEIVER" "$2" "$6" ;;
+            *) exit 1 ;;
+        esac ;;
     ctl)
         [ "${2:-}" = status ] || exit 1
         [ -f pid ] && kill -0 "$(cat pid)" 2>/dev/null || exit 2 ;;

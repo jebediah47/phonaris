@@ -176,7 +176,10 @@ impl Player {
         let shutdown = updates.clone();
         let mut worker = Some(cx.background_spawn(async move {
             future::or(updates.closed(), async {
+                let mut saved_volume = preferences::load_volume();
+                let mut last_volume = saved_volume;
                 let mut session = Session::with_device_name(receiver_name);
+                session.set_initial_volume(last_volume);
                 loop {
                     let input =
                         future::or(async { Input::Request(requests.recv().await) }, async {
@@ -195,6 +198,19 @@ impl Player {
                         Input::Update(update) => (false, update.map(Screen::Player)),
                     };
                     let owned = session.owns_receiver();
+                    if owned && let Some(volume) = session.latest().and_then(|state| state.volume) {
+                        session.set_initial_volume(Some(volume));
+                        if saved_volume != Some(volume) {
+                            match preferences::save_volume(volume) {
+                                Ok(()) => saved_volume = Some(volume),
+                                Err(error) if last_volume != Some(volume) => {
+                                    eprintln!("Could not save receiver volume: {error}");
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        last_volume = Some(volume);
+                    }
                     // A rejected command can still have consumed broadcasts.
                     if matches!(result, Err(Error::CommandFailed))
                         && let Some(state) = session.latest()

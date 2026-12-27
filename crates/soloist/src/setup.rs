@@ -1,4 +1,4 @@
-use super::{ApiKey, Control, Error, Playback, run, socket::Connection};
+use super::{ApiKey, Control, Error, Playback, Volume, run, socket::Connection};
 use async_io::Timer;
 use async_process::{Child, Command};
 use futures_lite::{AsyncWriteExt, future};
@@ -13,6 +13,7 @@ pub struct Session {
     child: Option<Child>,
     connection: Option<Connection>,
     device_name: Option<String>,
+    initial_volume: Option<Volume>,
 }
 
 fn managed_path() -> Option<PathBuf> {
@@ -38,6 +39,11 @@ impl Session {
             device_name,
             ..Self::default()
         }
+    }
+
+    /// Set the startup volume for the next receiver this session launches.
+    pub fn set_initial_volume(&mut self, volume: Option<Volume>) {
+        self.initial_volume = volume;
     }
 
     pub async fn playback(&mut self, control: Option<Control>) -> Result<Playback, Error> {
@@ -148,13 +154,17 @@ impl Session {
         if let Some(key) = key {
             save_key(cli().arg("setup-api-key"), &key).await?;
         }
-        let child = cli()
-            .args([
-                "--device-name",
-                self.device_name.as_deref().unwrap_or("Phonaris"),
-                "--ws",
-                "127.0.0.1:0",
-            ])
+        let mut command = cli();
+        command.args([
+            "--device-name",
+            self.device_name.as_deref().unwrap_or("Phonaris"),
+            "--ws",
+            "127.0.0.1:0",
+        ]);
+        if let Some(volume) = self.initial_volume {
+            command.arg("--initial-volume").arg(volume.to_string());
+        }
+        let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
