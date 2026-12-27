@@ -524,7 +524,8 @@ impl Player {
                     "recent-shelf"
                 })
                 .when(big, |d| {
-                    d.w_full()
+                    d.pt(px(3.))
+                        .w_full()
                         .min_w_0()
                         .overflow_x_scroll()
                         .restrict_scroll_to_axis()

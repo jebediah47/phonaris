@@ -52,11 +52,9 @@ impl Player {
                             .px_2()
                             .gap_2()
                             .border_2()
-                            .border_color(if self.keyboard_focus && i == focus {
-                                rgb(s.active).into()
-                            } else {
-                                gpui::transparent_black()
-                            })
+                            .border_color(
+                                rgb(s.active).opacity(self.motion.highlight(Focus::Queue(i))),
+                            )
                             .when(playing, |d| d.bg(rgb(self.theme.selection())))
                             .text_color(rgb(if playing { s.active } else { s.text }))
                             .text_sm()

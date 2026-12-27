@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+mod motion;
+use motion::Focus;
 mod player;
 mod preferences;
 mod progress;
@@ -49,6 +51,7 @@ enum Action {
 }
 
 struct Player {
+    motion: motion::Motion,
     focus: FocusHandle,
     bar: gpui::Entity<Progress>,
     title_scroll: gpui::Entity<display::Marquee>,
@@ -351,6 +354,7 @@ fn main() {
                         playlist_view: None,
                         playlist_playback: None,
                         receiver_name,
+                        motion: Default::default(),
                         focus,
                         bar: cx.new(|_| Progress::default()),
                         title_scroll: cx.new(|_| display::Marquee::default()),

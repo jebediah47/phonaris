@@ -756,10 +756,7 @@ impl Player {
             .px_2()
             .border_b_1()
             .border_color(rgb(self.theme.divider()))
-            .when(
-                self.keyboard_focus && view.focused_track == Some(index),
-                |d| d.bg(rgb(self.theme.selection())),
-            )
+            .bg(rgb(self.theme.selection()).opacity(self.motion.highlight(Focus::Track(index))))
             .child(
                 text(17.)
                     .w(px(42.))

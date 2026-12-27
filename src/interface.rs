@@ -151,6 +151,7 @@ impl Player {
             }
         }
         self.scroll.set_offset(Default::default());
+        self.motion = Default::default();
         self.page = page;
         self.cache_message = None;
         self.queue_focus = None;
@@ -169,6 +170,7 @@ impl Player {
 
     fn choose(&mut self, item: Choice, window: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
+        self.motion.press(self.cursor);
         match item {
             Choice::Back => {
                 if self.page == Playlist {
@@ -249,6 +251,9 @@ impl Player {
         let anchor = gpui::ScrollAnchor::for_handle(self.scroll.clone());
         choices.push((item.clone(), anchor.clone()));
         let active = self.theme.style().active;
+        let focus = self.motion.highlight(Focus::Control(id));
+        let shelf = matches!(item, Choice::OpenPlaylist(_) | Choice::OpenLikedSongs);
+        let depth = self.motion.depth(id);
         row()
             .id(("choice", id))
             .anchor_scroll(Some(anchor))
@@ -257,20 +262,12 @@ impl Player {
             .min_w(px(40.))
             .rounded_sm()
             .border_2()
-            .border_color(
-                if self.keyboard_focus
-                    && self.cursor == id
-                    && self.queue_focus.is_none()
-                    && self
-                        .playlist_view
-                        .as_ref()
-                        .is_none_or(|view| view.focused_track.is_none())
-                {
-                    rgb(active).into()
-                } else {
-                    gpui::transparent_black()
-                },
-            )
+            .border_color(rgb(active).opacity(focus))
+            .when(shelf && focus > 0., |d| d.relative().top(px(-3. * focus)))
+            .when(depth > 0., |d| {
+                d.relative().top(px(depth * 2.)).opacity(1. - 0.18 * depth)
+            })
+            .active(|d| d.opacity(0.7))
             .cursor_pointer()
             .hover(|d| d.opacity(0.82))
             .on_click(cx.listener(move |p, _, w, cx| {
@@ -367,7 +364,17 @@ impl Player {
         }
         if let Screen::Player(s) = &self.screen {
             match key {
-                "space" => return self.request(Action::Control(Self::toggle(s)), cx),
+                "space" => {
+                    if let Some(id) = self.choices.borrow().iter().position(|(choice, _)| {
+                        matches!(
+                            choice,
+                            Choice::Request(Action::Control(Control::Pause | Control::Play))
+                        )
+                    }) {
+                        self.motion.press(id);
+                    }
+                    return self.request(Action::Control(Self::toggle(s)), cx);
+                }
                 "r" => return self.request(Action::Check, cx),
                 "s" => return self.navigate(Page::SETTINGS),
                 "h" if self.page == Playlist => return self.close_playlist(),
@@ -866,6 +873,16 @@ impl Render for Player {
             (width / 1152.).min(height / 648.).max(1.)
         };
         window.set_rem_size(px(16. * zoom));
+        let focus = self.keyboard_focus.then(|| {
+            if let Some(index) = self.queue_focus {
+                Focus::Queue(index)
+            } else if let Some(index) = self.playlist_view.as_ref().and_then(|v| v.focused_track) {
+                Focus::Track(index)
+            } else {
+                Focus::Control(self.cursor)
+            }
+        });
+        self.motion.update(focus, window, cx);
         self.retain_art(cx);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
