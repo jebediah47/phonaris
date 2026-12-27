@@ -4,8 +4,8 @@ mod setup;
 mod socket;
 use domain::PlaybackSpeed;
 pub use domain::{
-    AlbumName, ApiKey, ArtistName, DurationMs, PlaybackStatus, PositionMs, SpotifyUri, TrackTitle,
-    Volume,
+    AlbumName, ApiKey, ArtistName, CoverUrl, DurationMs, PlaybackStatus, PositionMs, Quality,
+    SourceBitDepth, SpotifyUri, TrackTitle, Volume,
 };
 use serde::Deserialize;
 pub use setup::Session;
@@ -53,6 +53,7 @@ pub enum Control {
     Pause,
     Next,
     Seek(PositionMs),
+    SetVolume(Volume),
     QueueItem(SpotifyUri),
 }
 
@@ -63,10 +64,30 @@ pub struct Track {
     pub artist: Option<ArtistName>,
     pub album: Option<AlbumName>,
     pub duration_ms: Option<DurationMs>,
+    pub cover: Option<CoverUrl>,
     uri: Option<SpotifyUri>,
 }
 
+impl CoverUrl {
+    pub async fn download(&self) -> Result<Vec<u8>, Error> {
+        run(
+            Command::new("curl").args(["-q", "--max-filesize", "4194304", "-fsS", self.as_str()]),
+            Duration::from_secs(8),
+        )
+        .await
+    }
+}
+
 impl Track {
+    pub fn same_item(&self, other: &Self) -> bool {
+        self.uri.is_some() && self.uri == other.uri
+    }
+    fn is_playlist(&self) -> bool {
+        self.uri
+            .as_ref()
+            .is_some_and(|uri| uri.starts_with("spotify:playlist:"))
+    }
+
     pub fn play(&self) -> Option<Control> {
         self.uri.clone().map(Control::QueueItem)
     }
@@ -92,6 +113,11 @@ impl TryFrom<serde_json::Value> for Track {
             .map(ArtistName::into_inner)
             .collect::<Vec<_>>();
         Ok(Self {
+            cover: data["visual_identity"]["cover"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|image| CoverUrl::deserialize(&image["url"]).ok()),
             title: TrackTitle::deserialize(&data["identity"]["name"]).ok(),
             artist: ArtistName::try_new(artists.join(", ")).ok(),
             album: AlbumName::deserialize(
@@ -108,6 +134,9 @@ impl TryFrom<serde_json::Value> for Track {
 pub struct Playback {
     pub status: PlaybackStatus,
     pub track: Track,
+    pub playlist: Option<Track>,
+    pub quality: Quality,
+    pub source_bit_depth: Option<SourceBitDepth>,
     pub position_ms: Option<PositionMs>,
     position_at: std::time::Instant,
     speed: PlaybackSpeed,

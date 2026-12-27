@@ -83,7 +83,7 @@ fn is_spotify_uri(value: &str) -> bool {
 
 #[nutype(
     validate(predicate = is_spotify_uri),
-    derive(Clone, Debug, PartialEq, Deserialize, Serialize)
+    derive(Clone, Debug, PartialEq, Deserialize, Serialize, Deref)
 )]
 pub struct SpotifyUri(String);
 
@@ -114,6 +114,33 @@ impl PlaybackStatus {
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Low,
+    Normal,
+    High,
+    VeryHigh,
+    Lossless,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[nutype(
+    validate(greater = 0),
+    derive(Clone, Copy, Debug, Display, PartialEq, Deserialize)
+)]
+pub struct SourceBitDepth(u8);
+
+fn is_spotify_cover(url: &str) -> bool {
+    url.strip_prefix("https://i.scdn.co/image/")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+#[nutype(validate(predicate = is_spotify_cover), derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Deref))]
+pub struct CoverUrl(String);
 
 #[cfg(test)]
 mod tests {

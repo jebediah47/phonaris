@@ -20,6 +20,7 @@ fn item(title: &str) -> Value {
 fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut title = "Orbit";
     let mut status = "playing";
+    let mut volume = 65;
     let mut position = 258000;
     let send = |ws: &mut WebSocket<TcpStream>, event: Value| {
         ws.send(Message::Text(event.to_string().into()))
@@ -30,9 +31,19 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
     }
     send(&mut ws, json!({"type":"auth_state","logged_in":true}))?;
     loop {
+        let quality = if title == "Orbit" {
+            json!({"tier":"very_high"})
+        } else {
+            json!({"tier":"lossless","source_bit_depth":24})
+        };
         send(
             &mut ws,
-            json!({"type":"playback_state","status":status,"volume":65,"position":{"position_ms":position},"item":item(title)}),
+            json!({
+                "type":"playback_state","status":status,"volume":volume,
+                "audio_quality":quality,
+                "context":{"uri":"spotify:playlist:demo","decorations":{"identity":{"name":"Night Drive"}}},
+                "position":{"position_ms":position},"item":item(title)
+            }),
         )?;
         loop {
             let frame = ws.read()?;
@@ -62,6 +73,9 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
                 }
                 Some("seek") => {
                     position = request["position_ms"].as_u64().ok_or("missing position")?
+                }
+                Some("set_volume") => {
+                    volume = request["volume"].as_u64().ok_or("missing volume")?
                 }
                 Some("pause") => status = "paused",
                 Some("play") => {

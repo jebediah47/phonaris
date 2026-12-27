@@ -60,6 +60,7 @@ enum Command {
     SkipNext,
     SkipPrev,
     Seek,
+    SetVolume,
     GetState,
     GetQueue,
     #[serde(other)]
@@ -75,6 +76,8 @@ enum Request<'a> {
         position_ms: Option<PositionMs>,
         #[serde(skip_serializing_if = "Option::is_none")]
         uri: Option<&'a SpotifyUri>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        volume: Option<Volume>,
     },
 }
 
@@ -86,17 +89,37 @@ struct Position {
 }
 
 #[derive(Deserialize)]
+struct AudioQuality {
+    #[serde(default)]
+    tier: Quality,
+    source_bit_depth: Option<SourceBitDepth>,
+}
+
+#[derive(Deserialize)]
 pub(super) struct Snapshot {
     status: PlaybackStatus,
     item: Option<Track>,
+    context: Option<serde_json::Value>,
+    audio_quality: Option<serde_json::Value>,
     position: Option<Position>,
     volume: Option<Volume>,
 }
 
 impl Snapshot {
     pub(super) fn playback(self) -> Playback {
+        let audio = self
+            .audio_quality
+            .and_then(|value| AudioQuality::deserialize(value).ok());
         let mut state = Playback {
             status: self.status,
+            quality: audio.as_ref().map(|q| q.tier).unwrap_or_default(),
+            source_bit_depth: audio
+                .filter(|q| q.tier == Quality::Lossless)
+                .and_then(|q| q.source_bit_depth),
+            playlist: self
+                .context
+                .and_then(|c| Track::try_from(c).ok())
+                .filter(Track::is_playlist),
             track: self.item.unwrap_or_default(),
             position_ms: None,
             position_at: Instant::now(),
@@ -167,7 +190,7 @@ enum Event {
     AuthState {
         logged_in: bool,
     },
-    PlaybackState(Snapshot),
+    PlaybackState(Box<Snapshot>),
     QueueChanged(Queue),
     VolumeChanged {
         volume: Volume,
@@ -215,11 +238,13 @@ impl Connection {
         command: Command,
         position_ms: Option<PositionMs>,
         uri: Option<&SpotifyUri>,
+        volume: Option<Volume>,
     ) -> Result<(), Error> {
         let json = serde_json::to_string(&Request::Command {
             command,
             position_ms,
             uri,
+            volume,
         })
         .map_err(|_| Error::InvalidResponse)?;
         self.stream
@@ -283,15 +308,16 @@ impl Connection {
     }
 
     async fn control(&mut self, control: Control) -> Result<(), Error> {
-        let (command, position, uri) = match control {
-            Control::Previous => (Command::SkipPrev, None, None),
-            Control::Next => (Command::SkipNext, None, None),
-            Control::Pause => (Command::Pause, None, None),
-            Control::Play => (Command::Play, None, None),
-            Control::Seek(ms) => (Command::Seek, Some(ms), None),
-            Control::QueueItem(uri) => (Command::Play, None, Some(uri)),
+        let (command, position, uri, volume) = match control {
+            Control::SetVolume(v) => (Command::SetVolume, None, None, Some(v)),
+            Control::Previous => (Command::SkipPrev, None, None, None),
+            Control::Next => (Command::SkipNext, None, None, None),
+            Control::Pause => (Command::Pause, None, None, None),
+            Control::Play => (Command::Play, None, None, None),
+            Control::Seek(ms) => (Command::Seek, Some(ms), None, None),
+            Control::QueueItem(uri) => (Command::Play, None, Some(uri), None),
         };
-        self.send(command, position, uri.as_ref()).await?;
+        self.send(command, position, uri.as_ref(), volume).await?;
         loop {
             let event = self.receive().await?;
             if matches!(&event,Event::CommandResult{command:name} if *name==command) {
@@ -314,7 +340,7 @@ impl Connection {
             self.control(control).await?;
         }
         if request_state {
-            self.send(Command::GetState, None, None).await?;
+            self.send(Command::GetState, None, None, None).await?;
         }
         loop {
             let event = self.receive().await?;
@@ -324,7 +350,7 @@ impl Connection {
                 break;
             }
         }
-        self.send(Command::GetQueue, None, None).await?;
+        self.send(Command::GetQueue, None, None, None).await?;
         loop {
             let event = self.receive().await?;
             let queue = matches!(event, Event::QueueChanged(_));
@@ -343,6 +369,41 @@ mod tests {
     use futures_lite::future::block_on;
     use serde_json::{Value, json};
     use std::{net::TcpListener, thread, time::Duration};
+
+    #[test]
+    fn reads_quality_context_and_only_spotify_artwork() {
+        let state:Snapshot=serde_json::from_value(json!({"status":"playing","audio_quality":{"tier":"very_high"},
+            "context":{"uri":"spotify:playlist:abc"},
+            "item":{"decorations":{"visual_identity":{"cover":[{"url":"http://localhost/private"},{"url":"https://i.scdn.co/image/abc"}]}}}
+        })).expect("snapshot");
+        let playback = state.playback();
+        assert_eq!(playback.quality, Quality::VeryHigh);
+        assert!(playback.playlist.is_some());
+        assert_eq!(
+            playback.track.cover.expect("cover").as_str(),
+            "https://i.scdn.co/image/abc"
+        );
+    }
+
+    #[test]
+    fn quality_changes_without_a_track_change() {
+        let snapshot = |audio: Value| {
+            serde_json::from_value::<Snapshot>(json!({"status":"playing","audio_quality":audio}))
+                .expect("snapshot")
+                .playback()
+        };
+        let lossless = snapshot(json!({"tier":"lossless","source_bit_depth":24}));
+        assert_eq!(lossless.quality, Quality::Lossless);
+        assert_eq!(
+            lossless.source_bit_depth.map(SourceBitDepth::into_inner),
+            Some(24)
+        );
+        let high = snapshot(json!({"tier":"high","source_bit_depth":24}));
+        assert_eq!(high.source_bit_depth, None);
+        for unknown in [Value::Null, json!({"tier":"future"}), json!({"tier":1})] {
+            assert_eq!(snapshot(unknown).quality, Quality::Unknown);
+        }
+    }
 
     #[test]
     fn validates_known_fields_and_tolerates_extensions() {
@@ -463,6 +524,10 @@ mod tests {
             send!(json!({"type":"queue_changed","previous":[],"upcoming":[]}));
             send!(json!({"type":"position_sync","position":{"position_ms":1200,"speed":0.0}}));
             send!(json!({"type":"volume_changed","volume":50}));
+            for level in [55, 60] {
+                expect_command!(json!({"type":"command","command":"set_volume","volume":level}));
+                send!(json!({"type":"command_result","command":"set_volume"}));
+            }
             expect_command!(json!({"type":"command","command":"seek","position_ms":4000}));
             socket.close(None).expect("close");
         });
@@ -496,6 +561,12 @@ mod tests {
                 ),
                 (Some(1200), Some(50))
             );
+            for level in [55, 60] {
+                client
+                    .control(Control::SetVolume(Volume::try_new(level).expect("volume")))
+                    .await
+                    .expect("set volume");
+            }
             assert!(matches!(
                 client.control(Control::Seek(PositionMs::new(4000))).await,
                 Err(Error::Offline)
