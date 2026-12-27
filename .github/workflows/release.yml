@@ -2,7 +2,7 @@ name: Release
 on:
   push:
     branches: ['release/*']
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
       - name: Verify app and disk image
         run: |
           codesign --verify --strict target/release/Phonaris.app
-          lipo -verify_arch arm64 target/release/Phonaris.app/Contents/MacOS/phonaris
+          lipo target/release/Phonaris.app/Contents/MacOS/phonaris -verify_arch arm64
           mv target/release/Phonaris_*_aarch64.dmg Phonaris-arm64.dmg
           hdiutil verify Phonaris-arm64.dmg
       - uses: actions/upload-artifact@v7
