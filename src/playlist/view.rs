@@ -326,12 +326,13 @@ impl Player {
                     ),
             );
         let art = div()
+            .relative()
             .size(px(side))
             .rounded_lg()
             .shadow_xl()
             .overflow_hidden()
             .when(view.liked_songs(), |d| {
-                d.child(theme.liked_songs().size_full().object_fit(ObjectFit::Cover))
+                d.child(theme.liked_songs_cover(side))
             })
             .when(!view.liked_songs(), |d| {
                 d.child(self.cover(cover, side, cx.weak_entity()))

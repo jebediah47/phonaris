@@ -15,15 +15,15 @@ impl Player {
         let style = theme.style();
         let (size, height, weight, dots) = match theme {
             Theme::Millennium => {
-                let unit = 3.55 * scale;
+                let unit = 2.85 * scale;
                 (23. * unit, 40. * unit, FontWeight::MEDIUM, Some(unit))
             }
             Theme::Vintage => {
-                let size = 135. * scale;
+                let size = 102. * scale;
                 (size, size * 1.35, FontWeight::SEMIBOLD, None)
             }
             Theme::Contemporary => {
-                let size = 124. * scale;
+                let size = 88. * scale;
                 (size, size * 1.35, FontWeight::NORMAL, None)
             }
         };
@@ -67,9 +67,9 @@ impl Player {
             (None, None) => String::new(),
         };
         let size = (if self.theme == Theme::Contemporary {
-            51.
+            37.
         } else {
-            38.
+            31.
         } * scale)
             .max(16.);
         let line = MarqueeLine::new(
