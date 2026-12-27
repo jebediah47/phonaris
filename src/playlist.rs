@@ -5,6 +5,10 @@ use gpui::{
 use interface::{col, row, text};
 use spotify::PlaylistItem;
 
+mod search;
+use search::Search;
+pub use search::SearchAction;
+
 pub struct PlaylistView {
     playlist: Track,
     home_cursor: usize,
@@ -17,6 +21,33 @@ pub struct PlaylistView {
     playback_error: Option<&'static str>,
     pub(crate) focused_track: Option<usize>,
     list: UniformListScrollHandle,
+    search: Search,
+}
+
+impl PlaylistView {
+    fn len(&self) -> usize {
+        if self.search.active() {
+            self.search.results.len()
+        } else {
+            self.items.len()
+        }
+    }
+
+    fn source_index(&self, row: usize) -> Option<usize> {
+        if self.search.active() {
+            self.search.results.get(row).copied()
+        } else {
+            (row < self.items.len()).then_some(row)
+        }
+    }
+
+    fn scroll_handle(&self) -> &UniformListScrollHandle {
+        if self.search.active() {
+            &self.search.list
+        } else {
+            &self.list
+        }
+    }
 }
 
 impl Player {
@@ -42,6 +73,7 @@ impl Player {
             playback_error: None,
             focused_track: None,
             list: UniformListScrollHandle::new(),
+            search: Search::default(),
         });
         self.navigate(Page::Playlist);
         self.load_playlist(cx);
@@ -97,6 +129,7 @@ impl Player {
                     if owner
                         .update(cx, |p, cx| {
                             if let Some(view) = &mut p.playlist_view {
+                                view.search.extend(view.items.len(), &items);
                                 view.items.extend(items);
                                 view.next = next;
                             }
@@ -135,9 +168,13 @@ impl Player {
         let Some(item) = view.items.get(index) else {
             return;
         };
-        let Some(uri) = item.uri.as_ref() else { return };
+        let Some(uri) = item.uri.clone() else {
+            view.playback_error = Some("This track is unavailable.");
+            cx.notify();
+            return;
+        };
         if std::env::var_os("PHONARIS_DEMO").is_some() {
-            let control = Control::QueueItem(uri.clone());
+            let control = Control::QueueItem(uri);
             self.navigate(Page::Playing);
             self.request(Action::Control(control), cx);
             return;
@@ -158,7 +195,6 @@ impl Player {
             return;
         };
         let position = item.position;
-        let uri = uri.clone();
         let cached = self.library.access.clone();
         view.playback_error = None;
         self.progress = Some("Starting track…");
@@ -211,20 +247,23 @@ impl Player {
         let Some(view) = &mut self.playlist_view else {
             return false;
         };
-        let len = view.items.len();
+        let len = view.len();
         if let Some(index) = view.focused_track {
             let next = match key {
                 "up" | "left" => index.checked_sub(1),
                 "down" | "right" | "tab" => (index + 1 < len).then_some(index + 1),
                 "return" | "enter" | "select" => {
-                    self.play_playlist_item(index, cx);
+                    if let Some(source) = view.source_index(index) {
+                        self.play_playlist_item(source, cx);
+                    }
                     return true;
                 }
                 _ => return false,
             };
             view.focused_track = next;
             if let Some(next) = next {
-                view.list.scroll_to_item(next, ScrollStrategy::Nearest);
+                view.scroll_handle()
+                    .scroll_to_item(next, ScrollStrategy::Nearest);
             } else {
                 self.cursor = if matches!(key, "up" | "left") {
                     count.saturating_sub(1)
@@ -239,7 +278,8 @@ impl Player {
         }
         if len != 0 && self.cursor + 1 == count && matches!(key, "down" | "right" | "tab") {
             view.focused_track = Some(0);
-            view.list.scroll_to_item(0, ScrollStrategy::Nearest);
+            view.scroll_handle()
+                .scroll_to_item(0, ScrollStrategy::Nearest);
             self.scroll.scroll_to_bottom();
             return true;
         }
@@ -253,7 +293,12 @@ impl Player {
         let theme = self.theme;
         let zoom = (width / 1152.).min(height / 648.).max(1.);
         let owner = cx.weak_entity();
-        let list = uniform_list("playlist-tracks", view.items.len(), move |range, _, app| {
+        let list_id = if view.search.active() {
+            "playlist-search-results"
+        } else {
+            "playlist-tracks"
+        };
+        let list = uniform_list(list_id, view.len(), move |range, _, app| {
             let Some(entity) = owner.upgrade() else {
                 return Vec::new();
             };
@@ -262,7 +307,7 @@ impl Player {
                 .map(|index| player.playlist_row(index, zoom, owner.clone()))
                 .collect()
         })
-        .track_scroll(&view.list)
+        .track_scroll(view.scroll_handle())
         .size_full();
         let heading = view
             .playlist
@@ -274,7 +319,7 @@ impl Player {
                 Some("Starting track…")
             } else if view.loading.is_some() {
                 Some("Loading playlist tracks…")
-            } else if view.items.is_empty() {
+            } else if !view.search.active() && view.items.is_empty() {
                 Some("This playlist is empty.")
             } else {
                 None
@@ -286,6 +331,19 @@ impl Player {
             .child(self.button("←  Home", Choice::Back, cx))
             .when_some(view.playlist.play(), |d, play| {
                 d.child(self.button("Play playlist", Choice::Play(play), cx))
+            })
+            .when(view.search.editing, |d| {
+                d.child(self.button("Done", Choice::PlaylistSearch(SearchAction::Done), cx))
+            })
+            .when(!view.search.editing, |d| {
+                d.child(self.button("Search", Choice::PlaylistSearch(SearchAction::Edit), cx))
+            })
+            .when(view.search.editing || !view.search.query.is_empty(), |d| {
+                d.child(self.button(
+                    "Clear search",
+                    Choice::PlaylistSearch(SearchAction::Clear),
+                    cx,
+                ))
             })
             .when(
                 view.error.is_some() && view.next.is_some() && self.library.linked,
@@ -310,8 +368,18 @@ impl Player {
                     width * 0.85,
                     (width * 0.04).clamp(23., 54.),
                 )))
+                .when(view.search.editing || view.search.active(), |d| {
+                    d.child(self.playlist_search_field(&view.search))
+                })
+                .when(view.search.editing && self.on_screen_keyboard, |d| {
+                    d.child(self.playlist_keyboard(width, cx))
+                })
                 .when_some(status, |d, status| d.child(text(16.).child(status)))
-                .when(!view.items.is_empty(), |d| {
+                .when(
+                    view.search.active() && view.len() == 0 && view.next.is_none(),
+                    |d| d.child(text(16.).child("No tracks match your search.")),
+                )
+                .when(view.len() != 0, |d| {
                     d.child(
                         div()
                             .w_full()
@@ -333,9 +401,10 @@ impl Player {
         let Some(view) = &self.playlist_view else {
             return div().id(("playlist-track", index));
         };
-        let Some(item) = view.items.get(index) else {
+        let Some(source) = view.source_index(index) else {
             return div().id(("playlist-track", index));
         };
+        let item = &view.items[source];
         let style = self.theme.style();
         let label = |value: Option<&str>, fallback| value.unwrap_or(fallback).to_owned();
         row()
@@ -399,7 +468,7 @@ impl Player {
                 d.cursor_pointer()
                     .hover(|d| d.bg(rgb(self.theme.selection())))
                     .on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |p, cx| p.play_playlist_item(index, cx));
+                        let _ = owner.update(cx, |p, cx| p.play_playlist_item(source, cx));
                     })
             })
     }

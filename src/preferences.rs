@@ -30,6 +30,14 @@ pub fn save_tv_mode(enabled: bool) -> io::Result<()> {
     write("tv-mode", if enabled { "on" } else { "off" })
 }
 
+pub fn load_on_screen_keyboard() -> bool {
+    read("on-screen-keyboard").trim() == "on"
+}
+
+pub fn save_on_screen_keyboard(enabled: bool) -> io::Result<()> {
+    write("on-screen-keyboard", if enabled { "on" } else { "off" })
+}
+
 pub fn receiver_name() -> Option<String> {
     if env::var_os("PHONARIS_DEMO").is_some() {
         return None;
