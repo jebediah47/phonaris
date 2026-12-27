@@ -62,7 +62,7 @@ fn when_visible(action: impl FnOnce(&mut App) + 'static) -> gpui::Canvas<()> {
 }
 
 impl Player {
-    pub fn cover(&self, url: Option<&CoverUrl>, side: f32, cx: &Context<Self>) -> Div {
+    pub fn cover(&self, url: Option<&CoverUrl>, side: f32, owner: gpui::WeakEntity<Self>) -> Div {
         let cover = url.and_then(|url| self.covers.get(url));
         let image = match cover.and_then(artwork::Cover::image) {
             Some(img) => gpui::img(img.clone()),
@@ -78,7 +78,6 @@ impl Player {
         };
         let visible = self.visible_covers.clone();
         let needs_cover = cover.is_none();
-        let owner = cx.weak_entity();
         tile.child(when_visible(move |cx| {
             visible.borrow_mut().insert(url.clone());
             if needs_cover {
@@ -99,7 +98,7 @@ impl Player {
             .size(px(side))
             .flex_shrink_0()
             .child(div().absolute().size_full().child(ring))
-            .child(self.cover(s.track.cover.as_ref(), side * 0.62, cx))
+            .child(self.cover(s.track.cover.as_ref(), side * 0.62, cx.weak_entity()))
             .child(
                 row()
                     .absolute()
@@ -261,7 +260,11 @@ impl Player {
                     d.child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
                 })
                 .when(t != Contemporary, |d| {
-                    d.child(self.cover(s.track.cover.as_ref(), (w * 0.24).min(h * 0.40), cx))
+                    d.child(self.cover(
+                        s.track.cover.as_ref(),
+                        (w * 0.24).min(h * 0.40),
+                        cx.weak_entity(),
+                    ))
                 })
                 .child(
                     t.heading(&name, w * 0.28, 56. * u)
@@ -430,12 +433,20 @@ impl Player {
                         .child(t.label("Elapsed"))
                         .child(text(60. * u).child(time(elapsed(s)))),
                 )
-                .child(self.cover(s.track.cover.as_ref(), (h * 0.41).min(w * 0.25), cx))
+                .child(self.cover(
+                    s.track.cover.as_ref(),
+                    (h * 0.41).min(w * 0.25),
+                    cx.weak_entity(),
+                ))
         } else {
             row()
                 .h(relative(0.6))
                 .gap(px(82. * u))
-                .child(self.cover(s.track.cover.as_ref(), (h * 0.48).min(w * 0.29), cx))
+                .child(self.cover(
+                    s.track.cover.as_ref(),
+                    (h * 0.48).min(w * 0.29),
+                    cx.weak_entity(),
+                ))
                 .child(
                     col()
                         .flex_1()
@@ -558,7 +569,7 @@ impl Player {
                 .children(tracks.iter().enumerate().filter_map(|(index, track)| {
                     let play = track.play()?;
                     let choice = if big {
-                        Choice::PlayPlaylist(index, play)
+                        Choice::OpenPlaylist(index)
                     } else {
                         Choice::Play(play)
                     };
@@ -570,7 +581,7 @@ impl Player {
                             .child(self.cover(
                                 track.thumbnail(),
                                 if big { side } else { 46. * zoom },
-                                cx,
+                                cx.weak_entity(),
                             ))
                             .child(
                                 col()
@@ -677,7 +688,7 @@ impl Player {
             .child(
                 self.target(Choice::Go(Playing), cx)
                     .gap_3()
-                    .child(self.cover(s.track.thumbnail(), 46. * zoom, cx))
+                    .child(self.cover(s.track.thumbnail(), 46. * zoom, cx.weak_entity()))
                     .child(
                         col()
                             .max_w(px(w * 0.20))

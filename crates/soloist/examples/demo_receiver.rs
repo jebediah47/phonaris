@@ -8,8 +8,19 @@ use std::{
     time::Duration,
 };
 
-fn item(title: &str) -> Value {
-    let covers = match title {
+fn item(key: &str) -> Value {
+    let (title, artist, album) = match key {
+        "Daybreak" => ("Daybreak", "North Quay Trio", "First Light"),
+        "LongWayHome" => (
+            "Long Way Home Through the City After Midnight",
+            "The Night Shift",
+            "After Hours",
+        ),
+        "HarborLights" => ("Harbor Lights", "Mira Vale", "Tidal Lines"),
+        "QuietSignal" => ("Quiet Signal", "Mira Vale", "Tidal Lines"),
+        _ => ("Orbit", "North Quay Trio", "Soundings"),
+    };
+    let covers = match key {
         "Orbit" => json!([
             {"size":"small","url":"https://i.scdn.co/image/demoThumbnail"},
             {"size":"xlarge","url":"https://i.scdn.co/image/demoSoundings"}
@@ -17,11 +28,11 @@ fn item(title: &str) -> Value {
         "Daybreak" => json!([{"size":"xlarge","url":"https://i.scdn.co/image/demoDaybreak"}]),
         _ => Value::Null,
     };
-    json!({"uri":format!("spotify:track:{title}"),"decorations":{
+    json!({"uri":format!("spotify:track:{key}"),"decorations":{
         "identity":{"name":title},
         "visual_identity":{"cover":covers},
-        "creators":[{"entity":{"decorations":{"identity":{"name":"North Quay Trio"}}}}],
-        "parent":{"entity":{"decorations":{"identity":{"name":"Soundings"}}}},
+        "creators":[{"entity":{"decorations":{"identity":{"name":artist}}}}],
+        "parent":{"entity":{"decorations":{"identity":{"name":album}}}},
         "playback":{"duration_ms":360000}
     }})
 }
@@ -42,7 +53,10 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
         send(&mut ws, json!({"type":"auth_state","logged_in":false}))?;
         thread::sleep(Duration::from_secs(2));
     }
-    send(&mut ws, json!({"type":"auth_state","logged_in":true}))?;
+    send(
+        &mut ws,
+        json!({"type":"auth_state","logged_in":true,"is_active":true,"device_name":"Phonaris Demo"}),
+    )?;
     loop {
         let quality = if title == "Orbit" {
             json!({"tier":"very_high"})
@@ -54,7 +68,7 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
             json!({
                 "type":"playback_state","status":status,"volume":volume,
                 "audio_quality":quality,
-                "context":{"uri":"spotify:playlist:demo","decorations":{"identity":{"name":"Night Drive"}}},
+                "context":{"uri":"spotify:playlist:demo0","decorations":{"identity":{"name":"Night Drive"}}},
                 "position":{"position_ms":position},"item":item(title)
             }),
         )?;
@@ -94,10 +108,12 @@ fn serve(mut ws: WebSocket<TcpStream>, pair: bool) -> Result<(), Box<dyn std::er
                 Some("play") => {
                     status = "playing";
                     if let Some(uri) = request["uri"].as_str() {
-                        title = if uri.ends_with("Daybreak") {
-                            "Daybreak"
-                        } else {
-                            "Orbit"
+                        title = match uri.rsplit(':').next() {
+                            Some("Daybreak") => "Daybreak",
+                            Some("LongWayHome") => "LongWayHome",
+                            Some("HarborLights") => "HarborLights",
+                            Some("QuietSignal") => "QuietSignal",
+                            _ => "Orbit",
                         };
                         position = 0;
                     }
