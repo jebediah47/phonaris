@@ -39,6 +39,7 @@ soloist = { path = "crates/soloist" }
 async-channel = "2.5.0"
 futures-lite = "2.7.0"
 unicase = "2.9.0"
+unicode-segmentation = "1.14.0"
 
 [build-dependencies]
 resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }

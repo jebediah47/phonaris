@@ -276,6 +276,12 @@ impl Player {
                 })
         });
         let track_number = format!("{:02} / {:02}", index + 1, state.queue.len() + 1);
+        let body_inset = 28.;
+        let cover_side = 52.;
+        let body_gap = 16.;
+        let clock_unit = if width < 650. { 0.68 } else { 1. };
+        let clock_width = 195. * clock_unit;
+        let title_width = width - 2. * body_inset - cover_side - 2. * body_gap - clock_width;
         let counter = || {
             div()
                 .font_family(s.clock)
@@ -284,7 +290,7 @@ impl Player {
         };
         let body = div()
             .h(px(height))
-            .px(px(28.))
+            .px(px(body_inset))
             .pt(px(if vintage { 15. } else { 21. }))
             .when(digital, |d| {
                 d.child(
@@ -293,11 +299,7 @@ impl Player {
                         .justify_between()
                         .text_color(rgb(s.active))
                         .child(self.theme.label(&format!("Track   {track_number}")))
-                        .child(self.theme.label("Elapsed").w(px(if width < 650. {
-                            134.
-                        } else {
-                            196.
-                        }))),
+                        .child(self.theme.label("Elapsed").w(px(clock_width))),
                 )
             })
             .child(
@@ -305,18 +307,13 @@ impl Player {
                     .flex()
                     .items_start()
                     .justify_between()
-                    .gap_4()
-                    .child(self.cover(state.track.cover.as_ref(), 52., cx.weak_entity()))
+                    .gap(px(body_gap))
+                    .child(self.cover(state.track.cover.as_ref(), cover_side, cx.weak_entity()))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(display_title(
-                                self.theme,
-                                title,
-                                width - if width < 650. { 300. } else { 368. },
-                                1.,
-                            ))
+                            .child(self.playback_title(state, title, title_width, 1., window, cx))
                             .child(
                                 div()
                                     .flex()
@@ -341,7 +338,11 @@ impl Player {
                             ),
                     )
                     .when(digital, |d| {
-                        d.child(clock(&time(elapsed), if width < 650. { 0.68 } else { 1. }))
+                        d.child(
+                            clock(&time(elapsed), clock_unit)
+                                .w(px(clock_width))
+                                .flex_shrink_0(),
+                        )
                     })
                     .when(vintage, |d| {
                         d.child(

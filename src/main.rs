@@ -52,6 +52,7 @@ enum Action {
 struct Player {
     focus: FocusHandle,
     bar: gpui::Entity<Progress>,
+    title_scroll: RefCell<Option<display::TitleScroll>>,
     window_visible: bool,
     scroll: gpui::ScrollHandle,
     playlist_scroll: gpui::ScrollHandle,
@@ -356,6 +357,7 @@ fn main() {
                         receiver_name,
                         focus,
                         bar: cx.new(|_| Progress::default()),
+                        title_scroll: Default::default(),
                         window_visible: window.is_visible(),
                         theme: Theme::load(),
                         tv_mode: preferences::load_tv_mode(),
@@ -391,6 +393,8 @@ fn main() {
                                 if p.window_visible {
                                     p.refresh_progress(cx);
                                     cx.notify();
+                                } else {
+                                    p.title_scroll.get_mut().take();
                                 }
                             });
                         })

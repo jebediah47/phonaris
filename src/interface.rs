@@ -1253,6 +1253,9 @@ impl Render for Player {
         self.retain_art(cx);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
+        if let Some(title) = self.title_scroll.get_mut() {
+            title.visible = false;
+        }
         let root = self
             .theme
             .base()
@@ -1274,7 +1277,7 @@ impl Render for Player {
             }));
         let body = match (&self.screen, self.page) {
             (Screen::Player(s), Playing) if widescreen(self.tv_mode, size) => {
-                self.receiver(s, width, height, cx)
+                self.receiver(s, width, height, window, cx)
             }
             (Screen::Player(s), Playing) => self
                 .theme
@@ -1304,6 +1307,14 @@ impl Render for Player {
                 )
             }
         };
+        if self
+            .title_scroll
+            .get_mut()
+            .as_ref()
+            .is_some_and(|title| !title.visible)
+        {
+            *self.title_scroll.get_mut() = None;
+        }
         if self.cursor >= self.choices.borrow().len() {
             self.cursor = 0;
         }

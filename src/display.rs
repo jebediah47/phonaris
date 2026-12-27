@@ -4,6 +4,9 @@ use crate::theme::{
 };
 use gpui::{Div, FontWeight, ObjectFit, StyledImage, div, prelude::*, px, rgb};
 
+mod marquee;
+pub use marquee::TitleScroll;
+
 pub fn time(ms: Option<u64>) -> String {
     ms.map(|n| format!("{:02}:{:02}", n / 60000, n / 1000 % 60))
         .unwrap_or_else(|| "--:--".into())
@@ -243,23 +246,7 @@ pub fn display_title(theme: Theme, title: &str, available: f32, unit: f32) -> Di
             text.truncate(limit.saturating_sub(1));
             text.push('…');
         }
-        return div().relative().h(px(40. * unit)).children(
-            text.chars()
-                .filter_map(glyph)
-                .enumerate()
-                .flat_map(|(i, cols)| {
-                    cols.into_iter().enumerate().flat_map(move |(x, bits)| {
-                        (0..7).filter(move |y| bits & (1 << y) != 0).map(move |y| {
-                            div()
-                                .absolute()
-                                .left(px((i * 24 + x * 4) as f32 * unit))
-                                .top(px((6. + y as f32 * 4.) * unit))
-                                .size(px(3.6 * unit))
-                                .bg(rgb(0xc1e8ff))
-                        })
-                    })
-                }),
-        );
+        return dot_matrix_title(&text, unit);
     }
     base.text_size(px(match theme {
         Contemporary => 32.,
@@ -272,4 +259,25 @@ pub fn display_title(theme: Theme, title: &str, available: f32, unit: f32) -> Di
         FontWeight::MEDIUM
     })
     .child(title.to_owned())
+}
+
+fn dot_matrix_title(title: &str, unit: f32) -> Div {
+    div().relative().h(px(40. * unit)).children(
+        title
+            .chars()
+            .filter_map(glyph)
+            .enumerate()
+            .flat_map(|(i, cols)| {
+                cols.into_iter().enumerate().flat_map(move |(x, bits)| {
+                    (0..7).filter(move |y| bits & (1 << y) != 0).map(move |y| {
+                        div()
+                            .absolute()
+                            .left(px((i * 24 + x * 4) as f32 * unit))
+                            .top(px((6. + y as f32 * 4.) * unit))
+                            .size(px(3.6 * unit))
+                            .bg(rgb(0xc1e8ff))
+                    })
+                })
+            }),
+    )
 }

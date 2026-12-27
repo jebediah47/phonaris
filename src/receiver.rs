@@ -1,5 +1,5 @@
 use super::*;
-use display::{clock, display_title, time};
+use display::{clock, time};
 use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
@@ -188,7 +188,14 @@ impl Player {
         }
         keys
     }
-    pub fn receiver(&self, s: &Playback, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+    pub fn receiver(
+        &self,
+        s: &Playback,
+        w: f32,
+        h: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let vintage = t == Vintage;
         let u = (w / 1920.).min(h / 1080.);
@@ -410,7 +417,7 @@ impl Player {
                             row()
                                 .gap_6()
                                 .children(home)
-                                .child(t.label("Stereo Receiver    |    PA-76")),
+                                .child(t.label("Stereo Receiver")),
                         )
                         .child(
                             text(135. * u)
@@ -439,21 +446,20 @@ impl Player {
                     cx.weak_entity(),
                 ))
         } else {
+            let cover_side = (h * 0.48).min(w * 0.29);
+            let gap = 82. * u;
+            let title_width = w - 2. * inset - cover_side - gap;
             row()
                 .h(relative(0.6))
-                .gap(px(82. * u))
-                .child(self.cover(
-                    s.track.cover.as_ref(),
-                    (h * 0.48).min(w * 0.29),
-                    cx.weak_entity(),
-                ))
+                .gap(px(gap))
+                .child(self.cover(s.track.cover.as_ref(), cover_side, cx.weak_entity()))
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
                         .gap(px(26. * u))
                         .child(t.label(&format!("Track   {index}")))
-                        .child(display_title(t, &name, w * 0.53, 3.55 * u))
+                        .child(self.playback_title(s, &name, title_width, 3.55 * u, window, cx))
                         .child(info)
                         .child(
                             row()
