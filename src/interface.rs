@@ -227,7 +227,7 @@ impl Player {
                 if offset == 0 {
                     self.playlist_scroll.set_offset(Default::default());
                     if self.library.busy.is_none() {
-                        self.library.liked_songs = Default::default();
+                        self.library.liked_songs.refresh();
                     }
                 }
                 self.library.fetch(offset, None, cx);

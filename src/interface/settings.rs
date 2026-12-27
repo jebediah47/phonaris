@@ -438,15 +438,15 @@ impl Player {
         col()
             .gap_2()
             .child(self.setting_row(
-                "Artwork cache",
+                "Artwork and playlist cache",
                 Some(
-                    "Phonaris stores up to 128 MB of artwork and reuses covers for up to 24 hours.",
+                    "Phonaris saves artwork and playlist track details on this device for faster loading.",
                 ),
                 self.button("Clear cache", Choice::ClearCache, cx),
             ))
             .when_some(
                 if self.clearing {
-                    Some("Clearing artwork…")
+                    Some("Clearing cache…")
                 } else {
                     self.cache_message
                 },

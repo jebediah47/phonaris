@@ -1,8 +1,20 @@
 use super::*;
+use playlist::cache::Cache;
 use spotify::{Login, Playlists, Tokens};
 
 const SERVICE: &str = "https://phonaris.local/spotify-library";
 const KEYCHAIN: &str = "Unlock your system keychain to use the playlist library.";
+const LINK_PREF: &str = "library-linked";
+const LINK_PREFIX: &str = "yes:";
+
+fn save_link() -> std::io::Result<Option<Arc<Cache>>> {
+    let id = Cache::new_link_id();
+    let preference = id
+        .as_ref()
+        .map_or_else(|| "yes".to_owned(), |id| format!("{LINK_PREFIX}{id}"));
+    preferences::write(LINK_PREF, &preference)?;
+    Ok(id.as_deref().and_then(Cache::for_link))
+}
 
 pub async fn access(
     cached: Option<Tokens>,
@@ -29,6 +41,7 @@ pub async fn access(
 pub struct Library {
     pub playlists: Option<Playlists>,
     pub(crate) liked_songs: playlist::PlaylistTracks,
+    pub(crate) track_cache: Option<Arc<Cache>>,
     pub linked: bool,
     pub message: Option<&'static str>,
     pub waiting: bool,
@@ -65,8 +78,20 @@ impl Library {
     }
 
     pub fn new() -> Self {
+        let preference = preferences::read(LINK_PREF);
+        let linked = demo() || preference == "yes" || preference.starts_with(LINK_PREFIX);
+        let track_cache = if demo() {
+            Cache::for_link("demo")
+        } else if preference == "yes" {
+            save_link().ok().flatten()
+        } else {
+            preference
+                .strip_prefix(LINK_PREFIX)
+                .and_then(Cache::for_link)
+        };
         Self {
-            linked: demo() || preferences::read("library-linked") == "yes",
+            linked,
+            track_cache,
             ..Self::default()
         }
     }
@@ -92,6 +117,7 @@ impl Library {
         }
         if demo() {
             self.linked = true;
+            self.track_cache = Cache::for_link("demo");
             self.fetch(0, None, cx);
             return;
         }
@@ -127,14 +153,20 @@ impl Library {
         }
         self.linked = false;
         self.liked_songs = Default::default();
+        let track_cache = self.track_cache.clone();
         self.busy = Some(cx.spawn(async move |this, cx| {
             let removed = demo() || cx.update(|cx| cx.delete_credentials(SERVICE)).await.is_ok();
+            if removed {
+                if !demo() {
+                    let _ = preferences::write(LINK_PREF, "");
+                }
+                if let Some(cache) = track_cache {
+                    let _ = cx.background_spawn(async move { cache.clear() }).await;
+                }
+            }
             let _ = this.update(cx, |p, cx| {
                 if removed {
-                    if !demo() {
-                        let _ = preferences::write("library-linked", "");
-                    }
-                    p.close_liked_songs();
+                    p.close_library_playlist();
                     p.library = Self::default();
                 } else {
                     p.library.linked = true;
@@ -178,8 +210,8 @@ impl Library {
                     this.update(cx, |p, _| p.library.waiting = false)
                         .map_err(|_| KEYCHAIN)?;
                     let refresh = tokens.refresh.as_deref().ok_or(spotify::EXPIRED)?;
-                    preferences::write("library-linked", "yes")
-                        .map_err(|_| "Could not save your library preference.")?;
+                    let track_cache =
+                        save_link().map_err(|_| "Could not save your library preference.")?;
                     if cx
                         .update(|cx| {
                             cx.write_credentials(SERVICE, &login.client, refresh.as_bytes())
@@ -187,13 +219,14 @@ impl Library {
                         .await
                         .is_err()
                     {
-                        let _ = preferences::write("library-linked", "");
+                        let _ = preferences::write(LINK_PREF, "");
                         return Err(KEYCHAIN);
                     }
                     this.update(cx, |p, _| {
-                        p.close_liked_songs();
+                        p.close_library_playlist();
                         p.library.linked = true;
                         p.library.liked_songs = Default::default();
+                        p.library.track_cache = track_cache;
                     })
                     .map_err(|_| KEYCHAIN)?;
                     tokens
@@ -213,7 +246,16 @@ impl Library {
             .await;
             if matches!(result, Err(spotify::EXPIRED)) {
                 let _ = cx.update(|cx| cx.delete_credentials(SERVICE)).await;
-                let _ = preferences::write("library-linked", "");
+                let _ = preferences::write(LINK_PREF, "");
+                if let Ok(Some(cache)) = this.update(cx, |p, cx| {
+                    p.close_library_playlist();
+                    p.library.linked = false;
+                    p.library.liked_songs = Default::default();
+                    cx.notify();
+                    p.library.track_cache.take()
+                }) {
+                    let _ = cx.background_spawn(async move { cache.clear() }).await;
+                }
             }
             let _ = this.update(cx, |p, cx| {
                 p.library.waiting = false;
@@ -227,7 +269,6 @@ impl Library {
                     }
                     Err(e) => {
                         if e == spotify::EXPIRED {
-                            p.close_liked_songs();
                             p.library = Self::default();
                         }
                         p.library.message = Some(e);

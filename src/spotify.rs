@@ -21,6 +21,7 @@ const INVALID: &str = "Spotify returned an unexpected response.";
 const NOT_FOUND: &str = "Spotify could not find this item.";
 const FORBIDDEN: &str = "Check playlist access and your Spotify app’s allowed users.";
 pub const EXPIRED: &str = "Playlist access expired. Link your library again.";
+pub const PLAYLIST_CHANGED: &str = "The playlist changed in Spotify. Refreshing tracks…";
 pub const LIMIT: usize = 5;
 const TRACK_LIMIT: usize = 50;
 const LIKED_PLAYBACK_LIMIT: usize = 50;
@@ -271,6 +272,7 @@ pub async fn playlists(access: &str, offset: usize) -> Result<Playlists> {
     page(&data, offset)
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlaylistItem {
     pub position: usize,
     pub uri: Option<SpotifyUri>,
@@ -424,7 +426,7 @@ pub async fn start_playlist_item(
         .as_ref()
         != Some(item)
     {
-        return Err("The playlist changed. Open it again to refresh the track list.");
+        return Err(PLAYLIST_CHANGED);
     }
     let body = playlist_playback_body(playlist, position);
     start_on_receiver(access, device, &body, receiver_still_active).await

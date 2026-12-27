@@ -7,11 +7,12 @@ use soloist::SpotifyUri;
 use spotify::PlaylistItem;
 use std::time::{Duration, Instant};
 
+pub(crate) mod cache;
 mod search;
 use search::Search;
 pub use search::SearchAction;
 
-const LIKED_SONGS_TTL: Duration = Duration::from_secs(5 * 60);
+const TRACK_FRESHNESS: Duration = Duration::from_secs(5 * 60);
 
 enum Source {
     Playlist(Track),
@@ -44,36 +45,54 @@ pub struct PlaylistView {
 }
 
 pub(crate) struct PlaylistTracks {
-    items: Vec<PlaylistItem>,
+    items: Arc<Vec<PlaylistItem>>,
     next: Option<usize>,
     loading: Option<gpui::Task<()>>,
     error: Option<&'static str>,
     first_page_loaded: Option<Instant>,
+    cached_complete: Option<bool>,
+    skip_disk_read: bool,
 }
 
 impl Default for PlaylistTracks {
     fn default() -> Self {
         Self {
-            items: Vec::new(),
+            items: Arc::default(),
             next: Some(0),
             loading: None,
             error: None,
             first_page_loaded: None,
+            cached_complete: None,
+            skip_disk_read: false,
         }
     }
 }
 
 impl PlaylistTracks {
     fn reopen(&mut self, now: Instant) {
+        if self.loading.is_some() {
+            return;
+        }
         if self
             .first_page_loaded
-            .is_some_and(|loaded| now.duration_since(loaded) >= LIKED_SONGS_TTL)
+            .is_some_and(|loaded| now.duration_since(loaded) >= TRACK_FRESHNESS)
         {
-            *self = Self::default();
-        } else if self.loading.is_none() && self.next.is_some() {
+            if self.cached_complete.is_some() {
+                self.next = Some(0);
+            } else {
+                *self = Self::default();
+            }
+        } else if self.next.is_some() {
             // Saved tracks can shift between visits. Show the cached rows while restarting pagination.
             self.next = Some(0);
         }
+    }
+
+    pub(crate) fn refresh(&mut self) {
+        *self = Self {
+            skip_disk_read: true,
+            ..Self::default()
+        };
     }
 
     fn store_page(
@@ -84,16 +103,19 @@ impl PlaylistTracks {
         search: Option<&mut Search>,
     ) {
         if offset == 0 {
-            self.items.clear();
-            self.first_page_loaded = Some(Instant::now());
-        }
-        if let Some(search) = search {
-            if offset == 0 {
+            if let Some(search) = search {
                 search.results.clear();
+                search.extend(0, &items);
             }
-            search.extend(self.items.len(), &items);
+            self.items = Arc::new(items);
+            self.cached_complete = None;
+            self.first_page_loaded = Some(Instant::now());
+        } else {
+            if let Some(search) = search {
+                search.extend(self.items.len(), &items);
+            }
+            Arc::make_mut(&mut self.items).extend(items);
         }
-        self.items.extend(items);
         self.next = next;
     }
 }
@@ -211,12 +233,8 @@ impl Player {
         }
     }
 
-    pub(crate) fn close_liked_songs(&mut self) {
-        if self
-            .playlist_view
-            .as_ref()
-            .is_some_and(PlaylistView::liked_songs)
-        {
+    pub(crate) fn close_library_playlist(&mut self) {
+        if self.playlist_view.is_some() {
             self.close_playlist();
         }
     }
@@ -257,15 +275,57 @@ impl Player {
         tracks.error = None;
         let demo = std::env::var_os("PHONARIS_DEMO").is_some();
         let cached = self.library.access.clone();
+        let disk = self.library.track_cache.clone().filter(|_| !self.clearing);
+        let started_at_first_page = offset == 0;
+        let read_disk = started_at_first_page
+            && tracks.items.is_empty()
+            && tracks.cached_complete.is_none()
+            && !tracks.skip_disk_read;
+        let mut refreshing = tracks.cached_complete == Some(true);
         tracks.loading = Some(cx.spawn(async move |owner, cx| {
             let result = async {
+                if read_disk && let Some(cache) = &disk {
+                    let cache = cache.clone();
+                    let source = playlist.clone();
+                    if let Some((snapshot, age)) = cx
+                        .background_spawn(async move { cache.read(source.as_ref()) })
+                        .await
+                    {
+                        refreshing = snapshot.complete;
+                        let needs_refresh = !snapshot.complete || age >= TRACK_FRESHNESS;
+                        let visible = owner
+                            .update(cx, |p, cx| {
+                                let Some((tracks, search)) = p.loading_tracks(liked) else {
+                                    return false;
+                                };
+                                let visible = search.is_some();
+                                tracks.store_page(
+                                    0,
+                                    snapshot.items,
+                                    needs_refresh.then_some(0),
+                                    search,
+                                );
+                                tracks.first_page_loaded = Instant::now().checked_sub(age);
+                                tracks.cached_complete = Some(snapshot.complete);
+                                if visible {
+                                    cx.notify();
+                                }
+                                visible
+                            })
+                            .unwrap_or(false);
+                        if !visible || !needs_refresh {
+                            return Ok(());
+                        }
+                    }
+                }
                 let tokens = if demo {
                     None
                 } else {
                     Some(library::access(cached, cx).await?)
                 };
+                let mut refreshed = Vec::new();
                 loop {
-                    let (items, next) = match (&tokens, &playlist) {
+                    let (mut items, next) = match (&tokens, &playlist) {
                         (Some(tokens), Some(playlist)) => {
                             spotify::playlist_items(&tokens.access, playlist, offset).await?
                         }
@@ -274,26 +334,61 @@ impl Player {
                         }
                         (None, _) => spotify::demo_items(offset),
                     };
-                    let keep_loading = owner
+                    let page_offset = if refreshing {
+                        refreshed.append(&mut items);
+                        if let Some(next) = next {
+                            let visible = owner
+                                .update(cx, |p, _| {
+                                    p.loading_tracks(liked)
+                                        .is_some_and(|(_, search)| search.is_some())
+                                })
+                                .unwrap_or(false);
+                            if !visible {
+                                return Ok(());
+                            }
+                            offset = next;
+                            continue;
+                        }
+                        items = std::mem::take(&mut refreshed);
+                        0
+                    } else {
+                        offset
+                    };
+                    let complete = next.is_none();
+                    let save_page =
+                        disk.is_some() && started_at_first_page && (page_offset == 0 || complete);
+                    let (keep_loading, snapshot) = owner
                         .update(cx, |p, cx| {
-                            if liked
-                                && offset == 0
-                                && let Some(view) =
-                                    p.playlist_view.as_mut().filter(|view| view.liked_songs())
+                            if page_offset == 0
+                                && let Some(view) = p
+                                    .playlist_view
+                                    .as_mut()
+                                    .filter(|view| view.liked_songs() == liked)
                             {
                                 view.focused_track = None;
+                                if view.playback_error == Some(spotify::PLAYLIST_CHANGED) {
+                                    view.playback_error = None;
+                                }
                             }
                             let Some((tracks, search)) = p.loading_tracks(liked) else {
-                                return false;
+                                return (false, None);
                             };
                             let visible = search.is_some();
-                            tracks.store_page(offset, items, next, search);
+                            tracks.store_page(page_offset, items, next, search);
                             if visible {
                                 cx.notify();
                             }
-                            visible
+                            (visible, save_page.then(|| tracks.items.clone()))
                         })
-                        .unwrap_or(false);
+                        .unwrap_or_default();
+                    if let (Some(items), Some(cache)) = (snapshot, &disk) {
+                        let cache = cache.clone();
+                        let source = playlist.clone();
+                        cx.background_spawn(async move {
+                            let _ = cache.write(source.as_ref(), &items, complete);
+                        })
+                        .detach();
+                    }
                     let Some(next) = next.filter(|_| keep_loading) else {
                         break;
                     };
@@ -303,6 +398,14 @@ impl Player {
             }
             .await;
             let _ = owner.update(cx, |p, cx| {
+                if let Some(view) = p
+                    .playlist_view
+                    .as_mut()
+                    .filter(|view| view.liked_songs() == liked)
+                    && view.playback_error == Some(spotify::PLAYLIST_CHANGED)
+                {
+                    view.playback_error = None;
+                }
                 if let Some((tracks, search)) = p.loading_tracks(liked) {
                     tracks.error = result.err();
                     if liked && tracks.error.is_some() {
@@ -419,8 +522,19 @@ impl Player {
                             p.request(Action::Check, cx);
                         }
                         Err(error) => {
+                            let refresh = error == spotify::PLAYLIST_CHANGED;
                             if let Some(view) = &mut p.playlist_view {
                                 view.playback_error = Some(error);
+                                if refresh {
+                                    let complete = view.tracks.cached_complete == Some(true)
+                                        || view.tracks.next.is_none();
+                                    view.tracks.loading = None;
+                                    view.tracks.cached_complete = complete.then_some(true);
+                                    view.tracks.next = Some(0);
+                                }
+                            }
+                            if refresh {
+                                p.load_playlist(cx);
                             }
                         }
                     }
@@ -516,6 +630,12 @@ impl Player {
         let status = view.playback_error.or(tracks.error).or_else(|| {
             if self.playlist_playback.is_some() {
                 Some("Starting track…")
+            } else if tracks.loading.is_some() && tracks.cached_complete.is_some() {
+                Some(if view.liked_songs() {
+                    "Refreshing liked songs…"
+                } else {
+                    "Refreshing playlist tracks…"
+                })
             } else if tracks.loading.is_some() {
                 Some(if !view.liked_songs() {
                     "Loading playlist tracks…"
@@ -705,7 +825,7 @@ mod tests {
         let now = Instant::now();
         let (items, next) = spotify::demo_items(0);
         let mut tracks = PlaylistTracks {
-            items,
+            items: Arc::new(items),
             next,
             first_page_loaded: Some(now),
             ..PlaylistTracks::default()
@@ -722,7 +842,7 @@ mod tests {
         tracks.reopen(now + Duration::from_secs(30));
         assert_eq!(tracks.next, None);
 
-        tracks.reopen(now + LIKED_SONGS_TTL);
+        tracks.reopen(now + TRACK_FRESHNESS);
         assert!(tracks.items.is_empty());
         assert_eq!(tracks.next, Some(0));
     }
