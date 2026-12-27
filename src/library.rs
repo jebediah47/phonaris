@@ -28,6 +28,7 @@ pub async fn access(
 #[derive(Default)]
 pub struct Library {
     pub playlists: Option<Playlists>,
+    pub(crate) liked_songs: playlist::PlaylistTracks,
     pub linked: bool,
     pub message: Option<&'static str>,
     pub waiting: bool,
@@ -91,7 +92,7 @@ impl Library {
         }
         if demo() {
             self.linked = true;
-            self.store(spotify::demo(0));
+            self.fetch(0, None, cx);
             return;
         }
         let Some(client) = self.client.clone() else {
@@ -124,6 +125,8 @@ impl Library {
         if self.busy.is_some() {
             return;
         }
+        self.linked = false;
+        self.liked_songs = Default::default();
         self.busy = Some(cx.spawn(async move |this, cx| {
             let removed = demo() || cx.update(|cx| cx.delete_credentials(SERVICE)).await.is_ok();
             let _ = this.update(cx, |p, cx| {
@@ -131,8 +134,10 @@ impl Library {
                     if !demo() {
                         let _ = preferences::write("library-linked", "");
                     }
+                    p.close_liked_songs();
                     p.library = Self::default();
                 } else {
+                    p.library.linked = true;
                     p.library.busy = None;
                     p.library.message = Some(KEYCHAIN);
                 }
@@ -150,6 +155,9 @@ impl Library {
                 let _ = owner.update(cx, |p, cx| {
                     p.library.busy = None;
                     p.store_playlists(spotify::demo(offset));
+                    if offset == 0 {
+                        p.prefetch_liked_songs(cx);
+                    }
                     cx.notify();
                 });
             }));
@@ -182,15 +190,25 @@ impl Library {
                         let _ = preferences::write("library-linked", "");
                         return Err(KEYCHAIN);
                     }
-                    this.update(cx, |p, _| p.library.linked = true)
-                        .map_err(|_| KEYCHAIN)?;
+                    this.update(cx, |p, _| {
+                        p.close_liked_songs();
+                        p.library.linked = true;
+                        p.library.liked_songs = Default::default();
+                    })
+                    .map_err(|_| KEYCHAIN)?;
                     tokens
                 } else {
                     access(cached, cx).await?
                 };
                 tokens.refresh = None;
-                let page = spotify::playlists(&tokens.access, offset).await?;
-                Ok((tokens, page))
+                this.update(cx, |p, cx| {
+                    p.library.access = Some(tokens.clone());
+                    if offset == 0 {
+                        p.prefetch_liked_songs(cx);
+                    }
+                })
+                .map_err(|_| KEYCHAIN)?;
+                spotify::playlists(&tokens.access, offset).await
             }
             .await;
             if matches!(result, Err(spotify::EXPIRED)) {
@@ -201,15 +219,15 @@ impl Library {
                 p.library.waiting = false;
                 p.library.busy = None;
                 match result {
-                    Ok((tokens, page)) => {
+                    Ok(page) => {
                         p.store_playlists(page);
-                        p.library.access = Some(tokens);
                         if signing_in && p.page == Page::Library {
                             p.navigate(Page::Home);
                         }
                     }
                     Err(e) => {
                         if e == spotify::EXPIRED {
+                            p.close_liked_songs();
                             p.library = Self::default();
                         }
                         p.library.message = Some(e);

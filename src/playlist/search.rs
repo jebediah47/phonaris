@@ -65,6 +65,11 @@ impl Player {
         let Some(view) = &mut self.playlist_view else {
             return;
         };
+        let tracks = if view.liked_songs() {
+            &self.library.liked_songs
+        } else {
+            &view.tracks
+        };
         let search = &mut view.search;
         view.focused_track = None;
         view.playback_error = None;
@@ -119,7 +124,7 @@ impl Player {
             }
             SearchAction::Append(c) => search.query.push(c),
         }
-        search.refresh(&view.items);
+        search.refresh(&tracks.items);
     }
 
     pub fn handle_playlist_search_key(
@@ -177,12 +182,17 @@ impl Player {
                 let Some(view) = &mut self.playlist_view else {
                     return false;
                 };
+                let tracks = if view.liked_songs() {
+                    &self.library.liked_songs
+                } else {
+                    &view.tracks
+                };
                 view.focused_track = None;
                 view.playback_error = None;
                 view.search
                     .query
                     .extend(typed.chars().filter(|c| !c.is_control()));
-                view.search.refresh(&view.items);
+                view.search.refresh(&tracks.items);
             }
             _ => return false,
         }
