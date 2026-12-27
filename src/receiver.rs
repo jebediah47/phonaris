@@ -373,8 +373,8 @@ impl Player {
         let settings = self
             .target(Choice::Go(Page::SETTINGS), cx)
             .child(t.settings_icon((32. * u).max(22.)));
-        let home = self
-            .target(Choice::Go(Home), cx)
+        let back = self
+            .target(Choice::Back, cx)
             .child(t.logo().w(px(340. * u)).h(px(63. * u)));
         if t == Contemporary {
             return root.child(
@@ -389,7 +389,7 @@ impl Player {
                             .w(relative(0.43))
                             .h(relative(0.82))
                             .justify_between()
-                            .child(row().child(home))
+                            .child(row().child(back))
                             .child(
                                 col()
                                     .gap_1()
@@ -432,7 +432,7 @@ impl Player {
                         )
                     }))
             });
-        let mut home = Some(home);
+        let mut back = Some(back);
         let footer = row()
             .relative()
             .justify_between()
@@ -441,7 +441,7 @@ impl Player {
                 row()
                     .w(relative(0.31))
                     .gap_3()
-                    .when(!vintage, |d| d.children(home.take()))
+                    .when(!vintage, |d| d.children(back.take()))
                     .child(queue),
             )
             .child(keys)
@@ -471,7 +471,7 @@ impl Player {
                         .child(
                             row()
                                 .gap_6()
-                                .children(home)
+                                .children(back)
                                 .child(t.label("Stereo Receiver")),
                         )
                         .child(name)

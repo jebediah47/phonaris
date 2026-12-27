@@ -252,8 +252,10 @@ impl Player {
     }
 
     pub(crate) fn close_library_playlist(&mut self) {
-        if self.playlist_view.is_some() {
+        if self.page == Page::Playlist {
             self.close_playlist();
+        } else {
+            self.playlist_view = None;
         }
     }
 

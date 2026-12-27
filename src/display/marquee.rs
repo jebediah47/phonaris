@@ -165,15 +165,21 @@ impl Travel {
                 let ending = END_HOLD_MS as f64 / 1000.;
                 let travel = f64::from(f32::from(*distance) / *pixels_per_second);
                 let end = opening + travel;
-                let cycle = end + ending;
+                let back = end + ending;
+                let cycle = back + travel;
                 let time = elapsed.as_secs_f64() % cycle;
                 if time < opening {
                     (px(0.), Some(Duration::from_secs_f64(opening - time)))
-                } else if time >= end {
-                    (*distance, Some(Duration::from_secs_f64(cycle - time)))
-                } else {
+                } else if time < end {
                     (
                         px((time - opening) as f32 * *pixels_per_second),
+                        Some(Duration::ZERO),
+                    )
+                } else if time < back {
+                    (*distance, Some(Duration::from_secs_f64(back - time)))
+                } else {
+                    (
+                        px((cycle - time) as f32 * *pixels_per_second),
                         Some(Duration::ZERO),
                     )
                 }
@@ -373,22 +379,27 @@ fn step_frame(elapsed: Duration, final_step: usize) -> (usize, Option<Duration>)
     if final_step == 0 {
         return (0, None);
     }
-    let end = START_HOLD_MS + STEP_MS * (final_step - 1) as u128;
-    let cycle = end + END_HOLD_MS;
+    let travel = STEP_MS * (final_step - 1) as u128;
+    let end = START_HOLD_MS + travel;
+    let back = end + END_HOLD_MS;
+    let cycle = back + travel;
     let now = elapsed.as_millis() % cycle;
     let (step, next) = if now < START_HOLD_MS {
         (0, START_HOLD_MS)
-    } else if now >= end {
-        (final_step, cycle)
-    } else {
+    } else if now < end {
         let offset = (now - START_HOLD_MS) / STEP_MS + 1;
         (offset as usize, START_HOLD_MS + offset * STEP_MS)
+    } else if now < back {
+        (final_step, back)
+    } else {
+        let offset = (now - back) / STEP_MS + 1;
+        (final_step - offset as usize, back + offset * STEP_MS)
     };
     (step, Some(Duration::from_millis((next - now) as u64)))
 }
 
 #[test]
-fn the_title_steps_every_150_ms_then_holds_and_restarts() {
+fn the_title_steps_in_both_directions_and_holds_at_each_end() {
     for (millis, expected) in [
         (0, 0),
         (1999, 0),
@@ -397,7 +408,13 @@ fn the_title_steps_every_150_ms_then_holds_and_restarts() {
         (2150, 2),
         (2300, 3),
         (5299, 3),
-        (5300, 0),
+        (5300, 2),
+        (5449, 2),
+        (5450, 1),
+        (5599, 1),
+        (5600, 0),
+        (7599, 0),
+        (7600, 1),
     ] {
         assert_eq!(step_frame(Duration::from_millis(millis), 3).0, expected);
     }
@@ -405,7 +422,7 @@ fn the_title_steps_every_150_ms_then_holds_and_restarts() {
 }
 
 #[test]
-fn smooth_motion_interpolates_between_the_same_holds() {
+fn smooth_motion_interpolates_in_both_directions() {
     let scroll = Travel::Smooth {
         distance: px(100.),
         pixels_per_second: 50.,
@@ -417,7 +434,13 @@ fn smooth_motion_interpolates_between_the_same_holds() {
     );
     assert_eq!(scroll.frame(Duration::from_millis(2500)).0, px(25.));
     assert_eq!(scroll.frame(Duration::from_millis(6000)).0, px(100.));
-    assert_eq!(scroll.frame(Duration::from_millis(7000)).0, px(0.));
+    assert_eq!(
+        scroll.frame(Duration::from_millis(7000)),
+        (px(100.), Some(Duration::ZERO))
+    );
+    assert_eq!(scroll.frame(Duration::from_millis(7500)).0, px(75.));
+    assert_eq!(scroll.frame(Duration::from_millis(8990)).0, px(0.5));
+    assert_eq!(scroll.frame(Duration::from_millis(9000)).0, px(0.));
 }
 
 #[test]

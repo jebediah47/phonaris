@@ -26,6 +26,20 @@ impl Page {
     pub const SETTINGS: Self = Self::Settings(SettingsPage::Appearance);
 }
 
+pub struct PlayingReturn {
+    page: Page,
+    cursor: usize,
+    scroll: gpui::Point<gpui::Pixels>,
+    keyboard_focus: bool,
+    settings_return: Page,
+    home_focus: Option<HomeFocus>,
+}
+
+pub enum HomeFocus {
+    Footer(usize),
+    Recent(soloist::SpotifyUri),
+}
+
 use Page::*;
 #[derive(Clone)]
 pub enum Choice {
@@ -58,6 +72,36 @@ pub enum Choice {
 }
 fn selects(key: &str) -> bool {
     matches!(key, "enter" | "return" | "select")
+}
+
+impl HomeFocus {
+    fn footer(choices: &[(Choice, gpui::ScrollAnchor)]) -> Option<usize> {
+        choices
+            .iter()
+            .position(|(choice, _)| matches!(choice, Choice::Go(Playing)))
+    }
+
+    fn capture(choices: &[(Choice, gpui::ScrollAnchor)], cursor: usize) -> Option<Self> {
+        if let (Choice::Play(Control::QueueItem(uri)), _) = choices.get(cursor)? {
+            return Some(Self::Recent(uri.clone()));
+        }
+        cursor.checked_sub(Self::footer(choices)?).map(Self::Footer)
+    }
+
+    fn restore(&self, choices: &[(Choice, gpui::ScrollAnchor)]) -> Option<usize> {
+        let footer = Self::footer(choices)?;
+        match self {
+            Self::Footer(offset) => footer.checked_add(*offset).filter(|index| *index < choices.len()),
+            Self::Recent(uri) => Some(
+                choices
+                    .iter()
+                    .position(|(choice, _)| {
+                        matches!(choice, Choice::Play(Control::QueueItem(item)) if item == uri)
+                    })
+                    .unwrap_or(footer),
+            ),
+        }
+    }
 }
 
 pub fn row() -> Div {
@@ -154,6 +198,7 @@ impl Player {
 
     pub fn navigate(&mut self, page: Page) {
         self.receiver_name_edit = None;
+        self.home_return_focus = None;
         if matches!(page, Settings(_)) && !matches!(self.page, Settings(_)) {
             self.settings_return = match self.page {
                 Setup => Setup,
@@ -161,11 +206,37 @@ impl Player {
                 _ => Playing,
             };
         }
-        if self.page == Playlist && page != Playlist {
-            self.playlist_view = None;
-            if self.playlist_playback.take().is_some() {
-                self.progress = None;
+        if page == Playing {
+            if self.page != Playing
+                && !(matches!(self.page, Settings(_)) && self.settings_return == Playing)
+            {
+                self.playing_return = matches!(self.page, Home | Playlist | Library | Settings(_))
+                    .then(|| PlayingReturn {
+                        page: self.page,
+                        cursor: self.cursor,
+                        scroll: self.scroll.offset(),
+                        keyboard_focus: self.keyboard_focus,
+                        settings_return: self.settings_return,
+                        home_focus: if self.page == Home {
+                            HomeFocus::capture(&self.choices.borrow(), self.cursor)
+                        } else {
+                            None
+                        },
+                    });
             }
+        } else if !matches!(page, Settings(_)) || self.settings_return != Playing {
+            self.playing_return = None;
+        }
+        if page != Playlist
+            && self
+                .playing_return
+                .as_ref()
+                .is_none_or(|previous| previous.page != Playlist)
+        {
+            self.playlist_view = None;
+        }
+        if self.page == Playlist && page != Playlist && self.playlist_playback.take().is_some() {
+            self.progress = None;
         }
         self.scroll.set_offset(Default::default());
         self.page = page;
@@ -184,6 +255,23 @@ impl Player {
         self.message = None;
     }
 
+    fn back_from_playing(&mut self) {
+        let Some(previous) = self
+            .playing_return
+            .take()
+            .filter(|previous| previous.page != Playlist || self.playlist_view.is_some())
+        else {
+            self.navigate(Home);
+            return;
+        };
+        self.navigate(previous.page);
+        self.cursor = previous.cursor;
+        self.scroll.set_offset(previous.scroll);
+        self.keyboard_focus = previous.keyboard_focus;
+        self.settings_return = previous.settings_return;
+        self.home_return_focus = previous.home_focus;
+    }
+
     fn choose(&mut self, item: Choice, window: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
         if !matches!(item, Choice::Back | Choice::Queue | Choice::Play(_)) {
@@ -196,15 +284,20 @@ impl Player {
                 } else if let Settings(section) = self.page {
                     self.back_from_settings(section);
                 } else if self.queue_focus.take().is_none() {
-                    self.navigate(match self.page {
-                        Setup if matches!(self.screen, Screen::Connect | Screen::Checking) => Setup,
-                        Setup => ChooseTheme,
-                        ChooseTheme => Welcome,
-                        Library => Home,
-                        Playing => Home,
-                        Welcome => Welcome,
-                        _ => Playing,
-                    });
+                    if self.page == Playing {
+                        self.back_from_playing();
+                    } else {
+                        self.navigate(match self.page {
+                            Setup if matches!(self.screen, Screen::Connect | Screen::Checking) => {
+                                Setup
+                            }
+                            Setup => ChooseTheme,
+                            ChooseTheme => Welcome,
+                            Library => Home,
+                            Welcome => Welcome,
+                            _ => Playing,
+                        });
+                    }
                 }
             }
             Choice::Go(page) => self.navigate(page),
@@ -302,7 +395,9 @@ impl Player {
             .cursor_pointer()
             .hover(|d| d.opacity(0.82))
             .on_click(cx.listener(move |p, _, w, cx| {
-                if let Some(view) = &mut p.playlist_view {
+                if p.page == Playlist
+                    && let Some(view) = &mut p.playlist_view
+                {
                     view.focused_track = None;
                 }
                 p.cursor = id;
@@ -376,6 +471,12 @@ impl Player {
         cx.notify();
         let k = &e.keystroke;
         let key = k.key.as_str();
+        if let Some(event) = media::keyboard_event(key) {
+            if !e.is_held {
+                self.media_control(event, cx);
+            }
+            return;
+        }
         if self.handle_device_name_key(e, cx) {
             return;
         }
@@ -976,7 +1077,9 @@ impl Render for Player {
         let focus = self.keyboard_focus.then(|| {
             if let Some(index) = self.queue_focus {
                 Focus::Queue(index)
-            } else if let Some(index) = self.playlist_view.as_ref().and_then(|v| v.focused_track) {
+            } else if self.page == Playlist
+                && let Some(index) = self.playlist_view.as_ref().and_then(|v| v.focused_track)
+            {
                 Focus::Track(index)
             } else {
                 Focus::Control(self.cursor)
@@ -1054,6 +1157,13 @@ impl Render for Player {
                 }
             });
         }
+        if let Some(focus) = self.home_return_focus.take()
+            && let Some(index) = focus.restore(&self.choices.borrow())
+            && self.cursor != index
+        {
+            self.cursor = index;
+            cx.notify();
+        }
         if self.cursor >= self.choices.borrow().len() {
             self.cursor = if let Settings(section) = self.page {
                 self.settings_category_index(section)
@@ -1094,4 +1204,28 @@ fn remote_select_and_keyboard_enter_activate_the_same_choice() {
     for key in ["tab", "left", "space", "escape"] {
         assert!(!selects(key));
     }
+}
+
+#[test]
+fn returning_home_follows_the_footer_and_surviving_recent_tracks() {
+    let anchor = gpui::ScrollAnchor::for_handle(Default::default());
+    let track = |id| {
+        Choice::Play(Control::QueueItem(
+            soloist::SpotifyUri::try_new(format!("spotify:track:{id}")).expect("demo track"),
+        ))
+    };
+    let original = [
+        (track("Orbit"), anchor.clone()),
+        (Choice::Go(Playing), anchor.clone()),
+    ];
+    let recent = HomeFocus::capture(&original, 0).expect("recent choice");
+    let footer = HomeFocus::capture(&original, 1).expect("footer choice");
+    let reordered = [
+        (track("Daybreak"), anchor.clone()),
+        original[0].clone(),
+        original[1].clone(),
+    ];
+    assert_eq!(recent.restore(&reordered), Some(1));
+    assert_eq!(footer.restore(&reordered), Some(2));
+    assert_eq!(recent.restore(&[(Choice::Go(Playing), anchor)]), Some(0));
 }
