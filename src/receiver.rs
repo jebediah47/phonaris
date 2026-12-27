@@ -34,6 +34,14 @@ fn cover_visible(
     !tile.intersect(&mask).intersect(&viewport).is_empty()
 }
 
+const CALENDAR_COLUMNS: usize = 10;
+
+fn calendar_bank(current: usize, total: usize) -> std::ops::Range<usize> {
+    let capacity = 2 * CALENDAR_COLUMNS;
+    let start = current / capacity * capacity;
+    start..(start + capacity).min(total)
+}
+
 fn when_visible(action: impl FnOnce(&mut App) + 'static) -> gpui::Canvas<()> {
     gpui::canvas(
         |_, _, _| (),
@@ -500,33 +508,16 @@ impl Player {
                         .child(
                             row()
                                 .justify_between()
+                                .gap(px(10.))
+                                .flex_wrap()
                                 .child(
                                     col()
                                         .child(t.label("Elapsed"))
                                         .child(clock(&time(elapsed(s)), 2.45 * u)),
                                 )
-                                .child(
-                                    col().gap_1().child(t.label("Music calendar")).child(
-                                        row().gap_1().children(
-                                            (s.index / 4 * 4
-                                                ..=s.queue.len().min(s.index / 4 * 4 + 3))
-                                                .map(|i| {
-                                                    text(16.)
-                                                        .p_1()
-                                                        .bg(rgb(if i == s.index {
-                                                            0xa4dbf9
-                                                        } else {
-                                                            0x192a34
-                                                        }))
-                                                        .text_color(rgb(if i == s.index {
-                                                            0x101b23
-                                                        } else {
-                                                            0xa4dbf9
-                                                        }))
-                                                        .child(format!("{:02}", i + 1))
-                                                }),
-                                        ),
-                                    ),
+                                .when(
+                                    s.status != PlaybackStatus::Idle && s.track.uri().is_some(),
+                                    |d| d.child(self.music_calendar(s, u)),
                                 ),
                         ),
                 )
@@ -552,6 +543,60 @@ impl Player {
                 )
                 .child(footer),
         )
+    }
+
+    fn music_calendar(&self, state: &Playback, scale: f32) -> Div {
+        let bank = calendar_bank(state.index, state.queue.len() + 1);
+        let width = px((35. * scale).max(20.));
+        let height = px((27. * scale).max(20.));
+        let gutter = px((4. * scale).max(2.));
+        let digits = self.theme.style().clock;
+        col()
+            .gap_1()
+            .child(self.theme.label("Music calendar"))
+            .children(bank.clone().step_by(CALENDAR_COLUMNS).map(|start| {
+                row()
+                    .gap(gutter)
+                    .children(
+                        (start..(start + CALENDAR_COLUMNS).min(bank.end)).map(|index| {
+                            let current = index == state.index;
+                            let played = index < state.index;
+                            row()
+                                .justify_center()
+                                .w(width)
+                                .h(height)
+                                .bg(rgb(if current { 0xa4dbf9 } else { 0x192a34 }))
+                                .text_color(rgb(if current { 0x101b23 } else { 0xa4dbf9 }))
+                                .when(played, |d| d.opacity(0.42))
+                                .child(
+                                    text(if index < 99 { 14. } else { 11. })
+                                        .font_family(digits)
+                                        .child(format!("{:02}", index + 1)),
+                                )
+                        }),
+                    )
+            }))
+    }
+
+    pub fn scroll_playlist_shelf(&self, left: bool) {
+        let shelf = &self.playlist_scroll;
+        let offset = shelf.offset();
+        let left_edge = shelf.bounds().left();
+        let current = left_edge - offset.x;
+        let mut covers = (0..)
+            .map_while(|index| shelf.bounds_for_item(index))
+            .map(|bounds| bounds.left());
+        let target = if left {
+            covers
+                .take_while(|position| *position < current - px(1.))
+                .last()
+        } else {
+            covers.find(|position| *position > current + px(1.))
+        };
+        if let Some(target) = target {
+            let x = (left_edge - target).clamp(-shelf.max_offset().x, px(0.));
+            shelf.set_offset(gpui::point(x, offset.y));
+        }
     }
 
     fn timeline(&self, s: &Playback, width: f32, cx: &mut Context<Self>) -> Div {
@@ -710,22 +755,28 @@ impl Player {
                         30. * zoom,
                     ))
                     .child(
-                        self.target(Choice::Go(Library), cx)
-                            .px_2()
-                            .text_color(rgb(style.active))
-                            .child(text(15.).child(if self.library.busy.is_some() {
-                                "Loading…"
-                            } else if self.library.linked {
-                                "Library"
-                            } else {
-                                "Link library"
-                            })),
+                        row()
+                            .gap_2()
+                            .child(self.button("←", Choice::ScrollPlaylists { left: true }, cx))
+                            .child(self.button("→", Choice::ScrollPlaylists { left: false }, cx))
+                            .child(
+                                self.target(Choice::Go(Library), cx)
+                                    .px_2()
+                                    .text_color(rgb(style.active))
+                                    .child(text(15.).child(if self.library.busy.is_some() {
+                                        "Loading…"
+                                    } else if self.library.linked {
+                                        "Library"
+                                    } else {
+                                        "Link library"
+                                    })),
+                            ),
                     ),
             )
             .child(shelf(playlists, true, cx))
             .child(t.heading("Recently played", w * 0.7, 23. * zoom))
             .when(self.recent.is_empty(), |d| {
-                d.child(text(16.).child("Choose Phonaris in Spotify to start listening."))
+                d.child(text(16.).child("No recently played tracks yet."))
             })
             .when(!self.recent.is_empty(), |d| {
                 d.child(shelf(&self.recent, false, cx))
@@ -777,6 +828,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_calendar_keeps_the_current_track_in_a_twenty_track_bank() {
+        assert_eq!(calendar_bank(4, 14), 0..14);
+        assert_eq!(calendar_bank(19, 50), 0..20);
+        assert_eq!(calendar_bank(20, 50), 20..40);
+        assert_eq!(calendar_bank(49, 50), 40..50);
+    }
 
     #[test]
     fn only_visible_parts_of_a_cover_trigger_loading() {

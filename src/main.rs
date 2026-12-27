@@ -230,7 +230,6 @@ impl Player {
                         if entering && matches!(player.screen, Screen::Player(_)) {
                             player.library.fetch(0, None, cx);
                         }
-                        player.update_history();
                         player.refresh_progress(cx);
                         cx.notify();
                     })
@@ -249,10 +248,14 @@ impl Player {
             self.progress = None;
         }
         if let Ok(Screen::Player(state)) = &result {
-            if self.page == Page::Playing
-                && let Screen::Player(old) = &self.screen
-            {
-                self.motion.change_track(&old.track, &state.track);
+            if let Screen::Player(old) = &self.screen {
+                remember_previous_track(&mut self.recent, &old.track, &state.track);
+                if self.page == Page::Playing {
+                    self.motion.change_track(&old.track, &state.track);
+                }
+            }
+            if let Some(playlist) = &state.playlist {
+                remember(&mut self.playlists, playlist);
             }
             self.queue_focus = self.queue_focus.map(|i| i.min(state.queue.len()));
         }
@@ -306,22 +309,44 @@ impl Player {
             self.cursor = 0;
         }
     }
+}
 
-    fn update_history(&mut self) {
-        let Screen::Player(state) = &self.screen else {
-            return;
-        };
-        for (history, item) in [
-            (&mut self.recent, Some(&state.track)),
-            (&mut self.playlists, state.playlist.as_ref()),
-        ] {
-            if let Some(item) = item.filter(|t| t.play().is_some() && t.title.is_some()) {
-                history.retain(|t| !t.same_item(item));
-                history.insert(0, item.clone());
-                history.truncate(5);
-            }
-        }
+fn remember(history: &mut Vec<Track>, item: &Track) {
+    if item.uri().is_some() && item.title.is_some() {
+        history.retain(|track| !track.same_item(item));
+        history.insert(0, item.clone());
+        history.truncate(5);
     }
+}
+
+fn remember_previous_track(history: &mut Vec<Track>, previous: &Track, current: &Track) {
+    if !previous.same_item(current) {
+        history.retain(|track| !track.same_item(current));
+        remember(history, previous);
+    }
+}
+
+#[test]
+fn recently_played_records_finished_tracks_and_hides_replays() {
+    let track = |name| {
+        Track::try_from(serde_json::json!({
+            "uri": format!("spotify:track:{name}"),
+            "decorations": {"identity": {"name": name}},
+        }))
+        .expect("demo track")
+    };
+    let mut recent = Vec::new();
+    let orbit = track("Orbit");
+    let daybreak = track("Daybreak");
+    remember_previous_track(&mut recent, &Track::default(), &orbit);
+    remember_previous_track(&mut recent, &orbit, &orbit);
+    assert!(recent.is_empty());
+
+    remember_previous_track(&mut recent, &orbit, &daybreak);
+    assert_eq!(recent.as_slice(), std::slice::from_ref(&orbit));
+
+    remember_previous_track(&mut recent, &daybreak, &orbit);
+    assert_eq!(recent, [daybreak]);
 }
 
 fn main() {

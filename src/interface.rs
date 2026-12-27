@@ -38,6 +38,7 @@ pub enum Choice {
     Play(Control),
     OpenPlaylist(usize),
     OpenLikedSongs,
+    ScrollPlaylists { left: bool },
     PlayLikedSongs,
     ShufflePlaylist,
     RetryPlaylist,
@@ -225,6 +226,7 @@ impl Player {
             }
             Choice::OpenPlaylist(index) => self.open_playlist(Some(index), cx),
             Choice::OpenLikedSongs => self.open_playlist(None, cx),
+            Choice::ScrollPlaylists { left } => self.scroll_playlist_shelf(left),
             Choice::PlayLikedSongs => self.play_liked_songs(cx),
             Choice::ShufflePlaylist => self.shuffle_playlist(cx),
             Choice::RetryPlaylist => self.load_playlist(cx),
