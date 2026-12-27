@@ -41,9 +41,29 @@ fn cover_visible(
     !tile.intersect(&mask).intersect(&viewport).is_empty()
 }
 
+fn when_visible(action: impl FnOnce(&mut App) + 'static) -> gpui::Canvas<()> {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            if window.is_visible()
+                && cover_visible(
+                    bounds,
+                    window.content_mask().bounds,
+                    window.visual_viewport_bounds(),
+                )
+            {
+                action(cx);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
 impl Player {
-    fn cover(&self, t: &Track, side: f32, cx: &Context<Self>) -> Div {
-        let cover = t.cover.as_ref().and_then(|u| self.covers.get(u));
+    pub fn cover(&self, url: Option<&CoverUrl>, side: f32, cx: &Context<Self>) -> Div {
+        let cover = url.and_then(|url| self.covers.get(url));
         let image = match cover.and_then(artwork::Cover::image) {
             Some(img) => gpui::img(img.clone()),
             None => photo!("record"),
@@ -53,36 +73,20 @@ impl Player {
             .size(px(side))
             .flex_shrink_0()
             .child(image.size_full().object_fit(ObjectFit::Cover));
-        let Some(url) = t
-            .cover
-            .as_ref()
-            .filter(|_| cover.is_none() && !self.clearing)
-        else {
+        let Some(url) = url.filter(|_| !self.clearing).cloned() else {
             return tile;
         };
+        let visible = self.visible_covers.clone();
+        let needs_cover = cover.is_none();
         let owner = cx.weak_entity();
-        let url = url.clone();
-        tile.child(
-            gpui::canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    if window.is_visible()
-                        && cover_visible(
-                            bounds,
-                            window.content_mask().bounds,
-                            window.visual_viewport_bounds(),
-                        )
-                    {
-                        cx.defer(move |cx| {
-                            let _ = owner.update(cx, |p, cx| p.request_cover(url, cx));
-                        });
-                    }
-                },
-            )
-            .absolute()
-            .inset_0()
-            .size_full(),
-        )
+        tile.child(when_visible(move |cx| {
+            visible.borrow_mut().insert(url.clone());
+            if needs_cover {
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |p, cx| p.request_cover(url, cx));
+                });
+            }
+        }))
     }
     fn dial(&self, s: &Playback, side: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let ms = duration(s);
@@ -95,7 +99,7 @@ impl Player {
             .size(px(side))
             .flex_shrink_0()
             .child(div().absolute().size_full().child(ring))
-            .child(self.cover(&s.track, side * 0.62, cx))
+            .child(self.cover(s.track.cover.as_ref(), side * 0.62, cx))
             .child(
                 row()
                     .absolute()
@@ -257,7 +261,7 @@ impl Player {
                     d.child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
                 })
                 .when(t != Contemporary, |d| {
-                    d.child(self.cover(&s.track, (w * 0.24).min(h * 0.40), cx))
+                    d.child(self.cover(s.track.cover.as_ref(), (w * 0.24).min(h * 0.40), cx))
                 })
                 .child(
                     t.heading(&name, w * 0.28, 56. * u)
@@ -426,12 +430,12 @@ impl Player {
                         .child(t.label("Elapsed"))
                         .child(text(60. * u).child(time(elapsed(s)))),
                 )
-                .child(self.cover(&s.track, (h * 0.41).min(w * 0.25), cx))
+                .child(self.cover(s.track.cover.as_ref(), (h * 0.41).min(w * 0.25), cx))
         } else {
             row()
                 .h(relative(0.6))
                 .gap(px(82. * u))
-                .child(self.cover(&s.track, (h * 0.48).min(w * 0.29), cx))
+                .child(self.cover(s.track.cover.as_ref(), (h * 0.48).min(w * 0.29), cx))
                 .child(
                     col()
                         .flex_1()
@@ -534,18 +538,40 @@ impl Player {
         let style = t.style();
         let zoom = (w / 1152.).min(h / 648.).max(1.);
         let side = (w * 0.155).min(h * 0.255).max(86.);
+        let next_offset = self.library.next_offset();
         let shelf = |tracks: &[Track], big: bool, cx: &mut Context<Self>| {
             row()
-                .flex_wrap()
+                .id(if big {
+                    "playlist-shelf"
+                } else {
+                    "recent-shelf"
+                })
+                .when(big, |d| {
+                    d.w_full()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&self.playlist_scroll)
+                })
+                .when(!big, |d| d.flex_wrap())
                 .gap_2()
-                .children(tracks.iter().filter_map(|track| {
+                .children(tracks.iter().enumerate().filter_map(|(index, track)| {
                     let play = track.play()?;
+                    let choice = if big {
+                        Choice::PlayPlaylist(index, play)
+                    } else {
+                        Choice::Play(play)
+                    };
                     Some(
-                        self.target(Choice::Play(play), cx)
+                        self.target(choice, cx)
                             .gap_2()
                             .p_1()
-                            .when(big, |d| d.flex_col().items_start())
-                            .child(self.cover(track, if big { side } else { 46. * zoom }, cx))
+                            .when(big, |d| d.flex_none().flex_col().items_start())
+                            .child(self.cover(
+                                track.thumbnail(),
+                                if big { side } else { 46. * zoom },
+                                cx,
+                            ))
                             .child(
                                 col()
                                     .w(px(if big {
@@ -569,8 +595,28 @@ impl Player {
                             ),
                     )
                 }))
+                .when_some(
+                    next_offset.filter(|_| big && self.library.message.is_none()),
+                    |d, offset| {
+                        let owner = cx.weak_entity();
+                        d.child(div().relative().flex_none().w(px(1.)).h(px(side)).child(
+                            when_visible(move |cx| {
+                                cx.defer(move |cx| {
+                                    let _ = owner.update(cx, |p, cx| {
+                                        if p.page == Home
+                                            && p.library.message.is_none()
+                                            && p.library.next_offset() == Some(offset)
+                                        {
+                                            p.library.fetch(offset, None, cx);
+                                        }
+                                    });
+                                });
+                            }),
+                        ))
+                    },
+                )
         };
-        let page = self.library.page.as_ref();
+        let linked = self.library.playlists.is_some();
         let playlists = self.library.items(&self.playlists);
         let body = col()
             .gap_2()
@@ -588,7 +634,7 @@ impl Player {
                     .justify_between()
                     .flex_wrap()
                     .child(t.heading(
-                        if page.is_some() {
+                        if linked {
                             "Your playlists"
                         } else {
                             "Recent playlists"
@@ -597,74 +643,41 @@ impl Player {
                         30. * zoom,
                     ))
                     .child(
-                        row()
-                            .gap_2()
-                            .when_some(page, |mut d, page| {
-                                let limit = spotify::LIMIT;
-                                if page.offset > 0 {
-                                    d = d.child(
-                                        self.target(
-                                            Choice::Playlists(page.offset.saturating_sub(limit)),
-                                            cx,
-                                        )
-                                        .child(text(22.).child("←")),
-                                    );
-                                }
-                                if page.more || page.offset > 0 {
-                                    d = d.child(
-                                        text(15.)
-                                            .child(format!("Page {}", page.offset / limit + 1)),
-                                    );
-                                }
-                                if page.more {
-                                    d = d.child(
-                                        self.target(Choice::Playlists(page.offset + limit), cx)
-                                            .child(text(22.).child("→")),
-                                    );
-                                }
-                                d
-                            })
-                            .child(
-                                self.target(Choice::Go(Library), cx)
-                                    .px_2()
-                                    .text_color(rgb(style.active))
-                                    .child(text(15.).child(if self.library.busy.is_some() {
-                                        "Loading…"
-                                    } else if self.library.linked {
-                                        "Library"
-                                    } else {
-                                        "Link library"
-                                    })),
-                            ),
+                        self.target(Choice::Go(Library), cx)
+                            .px_2()
+                            .text_color(rgb(style.active))
+                            .child(text(15.).child(if self.library.busy.is_some() {
+                                "Loading…"
+                            } else if self.library.linked {
+                                "Library"
+                            } else {
+                                "Link library"
+                            })),
                     ),
             )
-            .when_some(
-                self.library.message.filter(|_| self.library.busy.is_none()),
-                |d, msg| d.child(text(14.).child(msg)),
-            )
-            .child(if playlists.is_empty() {
-                text(16.).child(if page.is_some() {
-                    "No playlists on this page."
+            .when(playlists.is_empty() && next_offset.is_none(), |d| {
+                d.child(text(16.).child(if linked {
+                    "No playlists in your library."
                 } else {
                     "Link your library or play a playlist through Spotify Connect."
-                })
-            } else {
-                shelf(playlists, true, cx)
+                }))
+            })
+            .when(!playlists.is_empty() || next_offset.is_some(), |d| {
+                d.child(shelf(playlists, true, cx))
             })
             .child(t.heading("Recently played", w * 0.7, 23. * zoom))
-            .child(if self.recent.is_empty() {
-                text(16.).child("Choose Phonaris in Spotify to start listening.")
-            } else {
-                shelf(&self.recent, false, cx)
+            .when(self.recent.is_empty(), |d| {
+                d.child(text(16.).child("Choose Phonaris in Spotify to start listening."))
+            })
+            .when(!self.recent.is_empty(), |d| {
+                d.child(shelf(&self.recent, false, cx))
             });
         let footer = row()
             .justify_between()
             .child(
                 self.target(Choice::Go(Playing), cx)
                     .gap_3()
-                    .when(t == Contemporary, |d| {
-                        d.child(t.mark().w(px(40.)).h(px(25.)))
-                    })
+                    .child(self.cover(s.track.thumbnail(), 46. * zoom, cx))
                     .child(
                         col()
                             .max_w(px(w * 0.20))
@@ -687,6 +700,18 @@ impl Player {
             )
             .when(w >= 760., |d| d.child(self.timeline(s, w * 0.24, cx)))
             .child(self.keys(s, 48. * zoom, cx));
+        let body =
+            body.when_some(
+                self.library.message.filter(|_| self.library.busy.is_none()),
+                |d, msg| {
+                    d.child(row().gap_2().child(text(14.).child(msg)).when_some(
+                        next_offset,
+                        |d, offset| {
+                            d.child(self.button("Retry", Choice::LoadPlaylists(offset), cx))
+                        },
+                    ))
+                },
+            );
         self.deck(body, footer, w, h)
     }
 }

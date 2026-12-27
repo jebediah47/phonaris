@@ -14,26 +14,30 @@ const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
 pub enum Cover {
     Loading,
-    Ready(Arc<gpui::RenderImage>),
+    Ready(Arc<gpui::RenderImage>, SystemTime),
     Failed(std::time::Instant),
 }
 
 impl Cover {
     pub fn image(&self) -> Option<&Arc<gpui::RenderImage>> {
-        if let Self::Ready(image) = self {
+        if let Self::Ready(image, _) = self {
             Some(image)
         } else {
             None
         }
     }
 
-    fn keep(&self, referenced: bool) -> bool {
+    pub fn fresh(&self) -> bool {
         match self {
             Self::Loading => true,
-            Self::Ready(_) => referenced,
-            Self::Failed(at) => referenced && at.elapsed() < Duration::from_secs(60),
+            Self::Ready(_, modified) => fresh(*modified),
+            Self::Failed(at) => at.elapsed() < Duration::from_secs(60),
         }
     }
+}
+
+fn fresh(modified: SystemTime) -> bool {
+    modified.elapsed().is_ok_and(|age| age < MAX_AGE)
 }
 
 pub struct Cache {
@@ -63,16 +67,14 @@ impl Cache {
         Some(self.directory.as_ref()?.join(format!("{key}.cover")))
     }
 
-    fn read(&self, url: &CoverUrl) -> Option<Vec<u8>> {
+    fn read(&self, url: &CoverUrl) -> Option<(Vec<u8>, SystemTime)> {
         let path = self.path(url)?;
         let metadata = path.symlink_metadata().ok()?;
-        if !metadata.is_file()
-            || metadata.len() > 4194304
-            || metadata.modified().ok()?.elapsed().ok()? >= MAX_AGE
-        {
+        let modified = metadata.modified().ok()?;
+        if !metadata.is_file() || metadata.len() > 4194304 || !fresh(modified) {
             return None;
         }
-        fs::read(path).ok()
+        Some((fs::read(path).ok()?, modified))
     }
 
     fn write(&self, url: &CoverUrl, bytes: &[u8]) -> io::Result<()> {
@@ -108,15 +110,12 @@ impl Cache {
             }
         }
         files.sort_unstable_by_key(|file| std::cmp::Reverse(file.0));
-        let now = SystemTime::now();
         let mut total = 0;
         for (modified, size, path) in files {
-            total += size;
-            if limit == 0
-                || total > limit
-                || now.duration_since(modified).unwrap_or_default() >= MAX_AGE
-            {
+            if limit == 0 || !fresh(modified) || total + size > limit {
                 fs::remove_file(path)?;
+            } else {
+                total += size;
             }
         }
         Ok(())
@@ -129,11 +128,7 @@ impl Cache {
         self.prune(0)
     }
 
-    async fn load(
-        &self,
-        url: &CoverUrl,
-        renderer: gpui::SvgRenderer,
-    ) -> Option<Arc<gpui::RenderImage>> {
+    async fn load(&self, url: &CoverUrl, renderer: gpui::SvgRenderer) -> Option<Cover> {
         let decode = |bytes: Vec<u8>| {
             let format = match image::guess_format(&bytes).ok()? {
                 image::ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
@@ -152,16 +147,30 @@ impl Cache {
                 .to_image_data(renderer.clone())
                 .ok()
         };
-        if let Some(image) = self.read(url).and_then(decode) {
-            return Some(image);
+        if let Some((bytes, modified)) = self.read(url)
+            && let Some(image) = decode(bytes)
+        {
+            if std::env::var_os("PHONARIS_DEMO_ARTWORK").is_some() {
+                eprintln!("Demo artwork disk hit: {}", url.as_str());
+            }
+            return Some(Cover::Ready(image, modified));
         }
         let bytes = if std::env::var_os("PHONARIS_DEMO").is_some() {
+            if std::env::var_os("PHONARIS_DEMO_ARTWORK").is_some() {
+                eprintln!("Demo artwork fetch: {}", url.as_str());
+            }
             let art: &[u8] = match url.as_str().rsplit('/').next() {
-                Some("demo0" | "demo5") => include_bytes!("../assets/contemporary-device.jpg"),
-                Some("demo1" | "demo6") => include_bytes!("../assets/vintage-device.jpg"),
+                Some("demo0") => include_bytes!("../assets/contemporary-device.jpg"),
+                Some("demo1") => include_bytes!("../assets/vintage-device.jpg"),
                 Some("demo2") => include_bytes!("../assets/millennium-device.jpg"),
                 Some("demo3") => include_bytes!("../assets/ready.jpg"),
-                _ => include_bytes!("../assets/soundings.jpg"),
+                Some("demo4") => include_bytes!("../assets/modern-preview.jpg"),
+                Some("demo5") => include_bytes!("../assets/vintage-preview.jpg"),
+                Some("demo6") => include_bytes!("../assets/millennium-preview.jpg"),
+                Some("demoThumbnail") => include_bytes!("../assets/demo-thumbnail.jpg"),
+                Some("demoSoundings") => include_bytes!("../assets/soundings.jpg"),
+                Some("demoDaybreak") => include_bytes!("../assets/welcome.jpg"),
+                _ => return None,
             };
             art.to_vec()
         } else {
@@ -169,14 +178,14 @@ impl Cache {
         };
         let image = decode(bytes.clone())?;
         let _ = self.write(url, &bytes);
-        Some(image)
+        Some(Cover::Ready(image, SystemTime::now()))
     }
 }
 
 impl Player {
     fn drop_covers(&mut self, cx: &mut Context<Self>) {
         for (_, cover) in self.covers.drain() {
-            if let Cover::Ready(image) = cover {
+            if let Cover::Ready(image, _) = cover {
                 cx.drop_image(image, None);
             }
         }
@@ -205,22 +214,45 @@ impl Player {
     }
 
     pub fn retain_art(&mut self, cx: &mut Context<Self>) {
+        let mut visible = self.visible_covers.borrow_mut();
+        let mut bytes = 0;
         self.covers.retain(|url, image| {
-            let referenced = match &self.screen {
-                Screen::Player(state) => self
-                    .recent
-                    .iter()
-                    .chain(self.library.items(&self.playlists))
-                    .chain([&state.track])
-                    .any(|t| t.cover.as_ref() == Some(url)),
-                _ => false,
-            };
-            let keep = image.keep(referenced);
-            if !keep && let Some(img) = image.image() {
-                cx.drop_image(img.clone(), None)
+            let keep =
+                image.fresh() && (!matches!(image, Cover::Failed(_)) || visible.contains(url));
+            if let Some(img) = image.image() {
+                if keep {
+                    bytes += img.as_bytes(0).map_or(0, |frame| frame.len() as u64);
+                } else {
+                    cx.drop_image(img.clone(), None);
+                }
             }
             keep
         });
+        if bytes <= CAPACITY {
+            visible.clear();
+            return;
+        }
+        let mut idle = self
+            .covers
+            .iter()
+            .filter_map(|(url, cover)| {
+                let Cover::Ready(_, modified) = cover else {
+                    return None;
+                };
+                (!visible.contains(url)).then(|| (*modified, url.clone()))
+            })
+            .collect::<Vec<_>>();
+        visible.clear();
+        idle.sort_unstable_by_key(|(modified, _)| *modified);
+        for (_, url) in idle {
+            if bytes <= CAPACITY {
+                break;
+            }
+            if let Some(Cover::Ready(img, _)) = self.covers.remove(&url) {
+                bytes -= img.as_bytes(0).map_or(0, |frame| frame.len() as u64);
+                cx.drop_image(img, None);
+            }
+        }
     }
 
     pub fn request_cover(&mut self, url: CoverUrl, cx: &mut Context<Self>) {
@@ -240,8 +272,7 @@ impl Player {
                 if Arc::ptr_eq(&cache, &p.cache)
                     && let Some(image) = p.covers.get_mut(&url)
                 {
-                    *image = result
-                        .map_or_else(|| Cover::Failed(std::time::Instant::now()), Cover::Ready);
+                    *image = result.unwrap_or_else(|| Cover::Failed(std::time::Instant::now()));
                     cx.notify();
                 }
             });
@@ -254,12 +285,10 @@ impl Player {
 mod tests {
     use super::*;
     #[test]
-    fn page_changes_preserve_pending_requests_and_expire_failed_covers() {
-        let now = std::time::Instant::now();
-        assert!(Cover::Loading.keep(false));
-        assert!(Cover::Failed(now).keep(true));
-        assert!(!Cover::Failed(now).keep(false));
-        assert!(!Cover::Failed(now - Duration::from_secs(61)).keep(true));
+    fn decoded_covers_inherit_expiry_from_disk() {
+        let image = Arc::new(gpui::RenderImage::new(Vec::new()));
+        assert!(Cover::Ready(image.clone(), SystemTime::now()).fresh());
+        assert!(!Cover::Ready(image, SystemTime::now() - MAX_AGE).fresh());
     }
 
     #[test]
@@ -273,7 +302,10 @@ mod tests {
         let untouched = dir.path().join("settings");
         fs::write(&untouched, "keep").expect("other file");
         cache.write(&url, b"first").expect("write");
-        assert_eq!(cache.read(&url).as_deref(), Some(b"first".as_slice()));
+        assert_eq!(
+            cache.read(&url).map(|(bytes, _)| bytes),
+            Some(b"first".to_vec())
+        );
         fs::File::open(cache.path(&url).expect("path"))
             .expect("file")
             .set_modified(SystemTime::now() - MAX_AGE)

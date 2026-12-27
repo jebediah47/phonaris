@@ -407,6 +407,27 @@ mod tests {
     }
 
     #[test]
+    fn a_track_thumbnail_does_not_replace_the_full_album_cover() {
+        let track = Track::try_from(json!({"decorations":{
+            "visual_identity":{"cover":[
+                {"size":"small","url":"https://i.scdn.co/image/thumb"}
+            ]},
+            "parent":{"entity":{"decorations":{"visual_identity":{"cover":[
+                {"size":"xlarge","url":"https://i.scdn.co/image/full"}
+            ]}}}}
+        }}))
+        .expect("track");
+        assert_eq!(
+            track.thumbnail().expect("thumbnail").as_str(),
+            "https://i.scdn.co/image/thumb"
+        );
+        assert_eq!(
+            track.cover.expect("full cover").as_str(),
+            "https://i.scdn.co/image/full"
+        );
+    }
+
+    #[test]
     fn quality_changes_without_a_track_change() {
         let snapshot = |audio: Value| {
             serde_json::from_value::<Snapshot>(json!({"status":"playing","audio_quality":audio}))
