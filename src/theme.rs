@@ -257,3 +257,48 @@ impl Theme {
         }
     }
 }
+
+impl Theme {
+    pub fn panel(self) -> Img {
+        match self {
+            Contemporary => photo!("contemporary"),
+            Vintage => photo!("vintage"),
+            Millennium => photo!("millennium"),
+        }
+    }
+    pub fn welcome(self) -> Img {
+        match self {
+            Contemporary => photo!("welcome"),
+            Vintage => photo!("vintage-welcome"),
+            Millennium => photo!("millennium-welcome"),
+        }
+    }
+    pub fn device(self) -> Img {
+        match self {
+            Contemporary => photo!("contemporary-device"),
+            Vintage => photo!("vintage-device"),
+            Millennium => photo!("millennium-device"),
+        }
+    }
+    pub fn key_icon(self) -> Img {
+        match self {
+            Contemporary => artwork!("contemporary-key-icon"),
+            Vintage => artwork!("vintage-key-icon"),
+            Millennium => artwork!("millennium-key-icon"),
+        }
+    }
+    pub fn divider(self) -> u32 {
+        match self {
+            Contemporary => 0x414946,
+            Vintage => 0x9d8f7e,
+            Millennium => 0x354854,
+        }
+    }
+    pub fn selection(self) -> u32 {
+        match self {
+            Contemporary => 0x24352e,
+            Vintage => 0xffdc96,
+            Millennium => 0x1b3444,
+        }
+    }
+}

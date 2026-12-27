@@ -1,9 +1,13 @@
 use super::*;
 use display::{clock, display_title, time};
-use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative};
+use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
 use theme::{Theme::*, artwork, photo};
+
+fn sized_text(size: f32) -> Div {
+    div().text_size(px(size)).line_height(px(size * 1.35))
+}
 
 fn duration(s: &Playback) -> Option<u64> {
     s.track.duration_ms.map(DurationMs::into_inner)
@@ -64,12 +68,12 @@ impl Player {
                     .gap_2()
                     .font_family("Saira")
                     .child(
-                        text(side * 0.06)
+                        sized_text(side * 0.06)
                             .text_color(rgb(0x96d9bd))
                             .child(time(elapsed(s))),
                     )
                     .child(
-                        text(side * 0.043)
+                        sized_text(side * 0.043)
                             .text_color(rgb(0xb7c0bd))
                             .child(format!("/  {}", time(ms))),
                     ),
@@ -151,11 +155,7 @@ impl Player {
         let vintage = t == Vintage;
         let u = (w / 1920.).min(h / 1080.);
         let unit = (108. * u).max(46.);
-        let bg = match t {
-            Contemporary => photo!("contemporary"),
-            Vintage => photo!("vintage"),
-            Millennium => photo!("millennium"),
-        };
+        let bg = t.panel();
         let root = t
             .base()
             .relative()
@@ -179,40 +179,80 @@ impl Player {
                     .child(format!("/    {}", album(&s.track))),
             );
         if let Some(focus) = self.queue_focus {
-            let count = ((h - 150.) / 48.).floor() as usize;
-            return root.child(
-                row()
-                    .relative()
-                    .bg(rgb(t.style().surface))
-                    .size_full()
-                    .child(
-                        col()
-                            .items_center()
-                            .justify_center()
-                            .w(relative(0.39))
-                            .gap_3()
-                            .child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
-                            .child(text(28.).max_w_full().truncate().child(name))
-                            .child(text(17.).truncate().child(artist(&s.track)))
-                            .child(self.keys(s, unit * 0.8, cx)),
-                    )
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(rgb(t.style().surface))
-                            .px_6()
-                            .py_5()
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(text(34.).child("Queue"))
-                                    .child(self.target(Choice::Queue, cx).px_3().child("Close  ×")),
-                            )
-                            .child(self.queue(s, focus, count, cx)),
-                    ),
-            );
+            let zoom = (w / 1152.).min(h / 648.).max(1.);
+            let available = if t == Contemporary {
+                h - 100. * zoom
+            } else {
+                h * 0.65 - 72. * zoom
+            };
+            let row_height = 48. * zoom;
+            let count = (available / row_height).floor() as usize;
+            let list = col()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .child(
+                    row()
+                        .justify_between()
+                        .child(t.heading("Queue", w * 0.21, 76. * u))
+                        .child(
+                            t.label(&format!("{} tracks", s.queue.len() + 1))
+                                .text_size(rems(0.875)),
+                        )
+                        .child(
+                            self.target(Choice::Queue, cx)
+                                .px_2()
+                                .child(text(15.).child("Close  ×")),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(count.min(s.queue.len() + 1) as f32 * row_height))
+                        .child(self.queue(s, focus, count, cx)),
+                );
+            let album_art = col()
+                .items_center()
+                .justify_center()
+                .w(relative(0.37))
+                .gap_2()
+                .when(vintage, |d| {
+                    d.child(t.logo().w(px(w * 0.17)).h(px(w * 0.031)))
+                })
+                .when(t == Contemporary, |d| {
+                    d.child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
+                })
+                .when(t != Contemporary, |d| {
+                    d.child(self.cover(&s.track, (w * 0.24).min(h * 0.40)))
+                })
+                .child(
+                    t.heading(&name, w * 0.28, 56. * u)
+                        .max_w_full()
+                        .truncate()
+                        .text_center(),
+                )
+                .child(
+                    sized_text((29. * u).max(14.))
+                        .max_w_full()
+                        .truncate()
+                        .child(artist(&s.track)),
+                )
+                .when(t == Contemporary, |d| d.child(self.keys(s, unit * 0.8, cx)));
+            let body = row()
+                .gap_6()
+                .child(album_art)
+                .child(div().w(px(1.)).h(px(h * 0.64)).bg(rgb(t.divider())))
+                .child(list);
+            if t == Contemporary {
+                return root.child(body.relative().size_full().pr_8());
+            }
+            let footer = row()
+                .justify_between()
+                .when(t == Millennium, |d| {
+                    d.child(t.logo().w(px(w * 0.16)).h(px(w * 0.032)))
+                })
+                .child(self.timeline(s, w * if vintage { 0.38 } else { 0.21 }, cx))
+                .child(self.keys(s, unit * 0.82, cx));
+            return self.deck(body, footer, w, h);
         }
         let queue = self.target(Choice::Queue, cx).px_2().child(
             t.label("☰   Queue")
@@ -422,84 +462,132 @@ impl Player {
         )
     }
 
+    fn timeline(&self, s: &Playback, width: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let clock = |ms| text(16.).font_family(t.style().clock).child(time(ms));
+        let center = self.bar.read(cx).center.clone();
+        let strip = self
+            .progress_view(s, Layout::Strip, width, cx)
+            .w(px(width))
+            .flex_shrink_0()
+            .id("strip-seek")
+            .when_some(duration(s), |d, ms| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(move |p, e: &ClickEvent, _, cx| {
+                        let ratio = (0.5 + f32::from(e.position().x - center.get().x) / width)
+                            .clamp(0., 1.);
+                        p.request(
+                            Action::Control(Control::Seek(PositionMs::new(
+                                (ratio * ms as f32) as u64,
+                            ))),
+                            cx,
+                        );
+                    }))
+            });
+        row()
+            .gap_3()
+            .when(t == Millennium, |d| {
+                d.bg(rgb(t.style().surface)).rounded_sm().px_3().py_1()
+            })
+            .child(clock(elapsed(s)).text_color(rgb(t.style().active)))
+            .child(strip)
+            .child(clock(duration(s)))
+    }
+
     pub fn home(&self, s: &Playback, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
-        let side = (w * 0.155).min(h * 0.27).max(86.);
+        let t = self.theme;
+        let style = t.style();
+        let zoom = (w / 1152.).min(h / 648.).max(1.);
+        let side = (w * 0.155).min(h * 0.255).max(86.);
         let shelf = |tracks: &[Track], big: bool, cx: &mut Context<Self>| {
             row()
                 .flex_wrap()
-                .gap_3()
-                .children(tracks.iter().filter_map(|t| {
-                    let play = t.play()?;
+                .gap_2()
+                .children(tracks.iter().filter_map(|track| {
+                    let play = track.play()?;
                     Some(
                         self.target(Choice::Play(play), cx)
                             .gap_2()
                             .p_1()
                             .when(big, |d| d.flex_col().items_start())
-                            .child(self.cover(t, if big { side } else { 54. }))
+                            .child(self.cover(track, if big { side } else { 46. * zoom }))
                             .child(
                                 col()
-                                    .w(px(if big { side } else { 115. }))
-                                    .child(text(17.).truncate().child(title(t)))
+                                    .w(px(if big {
+                                        side
+                                    } else {
+                                        (0.17 * w - 72. * zoom).max(84.)
+                                    }))
+                                    .child(
+                                        text(if t == Millennium { 13. } else { 16. })
+                                            .truncate()
+                                            .child(title(track)),
+                                    )
                                     .when(!big, |d| {
                                         d.child(
-                                            text(13.)
+                                            text(12.)
                                                 .truncate()
-                                                .text_color(rgb(0xb7c0bd))
-                                                .child(artist(t)),
+                                                .text_color(rgb(style.secondary))
+                                                .child(artist(track)),
                                         )
                                     }),
                             ),
                     )
                 }))
         };
-        col()
-            .gap_4()
+        let body = col()
+            .gap_2()
             .child(
                 row()
                     .justify_between()
-                    .child(Contemporary.logo().w(px(160.)).h(px(32.)))
+                    .child(t.logo().w(rems(10.)).h(rems(1.8)))
                     .child(
                         self.target(Choice::Go(Settings), cx)
                             .child(text(28.).child("⚙")),
                     ),
             )
-            .child(text(31.).child("Your playlists"))
+            .child(t.heading("Your playlists", w * 0.7, 30. * zoom))
             .child(if self.playlists.is_empty() {
-                text(17.).child("Play a playlist through Spotify Connect to see it here.")
+                text(16.).child("Play a playlist through Spotify Connect to see it here.")
             } else {
                 shelf(&self.playlists, true, cx)
             })
-            .child(text(23.).child("Recently played"))
+            .child(t.heading("Recently played", w * 0.7, 23. * zoom))
             .child(if self.recent.is_empty() {
-                text(17.).child("Choose Phonaris in Spotify to start listening.")
+                text(16.).child("Choose Phonaris in Spotify to start listening.")
             } else {
                 shelf(&self.recent, false, cx)
-            })
+            });
+        let footer = row()
+            .justify_between()
             .child(
-                row()
-                    .flex_wrap()
-                    .justify_between()
-                    .border_t_1()
-                    .border_color(rgb(0x48534f))
-                    .pt_3()
+                self.target(Choice::Go(Playing), cx)
+                    .gap_3()
+                    .when(t == Contemporary, |d| {
+                        d.child(t.mark().w(px(40.)).h(px(25.)))
+                    })
                     .child(
-                        self.target(Choice::Go(Playing), cx)
-                            .px_3()
-                            .gap_4()
-                            .child(Contemporary.mark().w(px(40.)).h(px(25.)))
+                        col()
+                            .max_w(px(w * 0.20))
                             .child(
-                                col()
-                                    .max_w(px(w * 0.28))
-                                    .child(text(14.).text_color(rgb(0x96d9bd)).child("Now playing"))
-                                    .child(text(18.).truncate().child(title(&s.track))),
-                            ),
-                    )
-                    .child(text(16.).font_family("Saira").child(format!(
-                        "{}   /   {}",
-                        time(elapsed(s)),
-                        time(duration(s))
-                    )))
-                    .child(self.keys(s, 48., cx)),
+                                t.label(if s.status == PlaybackStatus::Playing {
+                                    "Now playing"
+                                } else {
+                                    "Last played"
+                                })
+                                .text_color(rgb(style.active)),
+                            )
+                            .child(
+                                text(17.)
+                                    .font_family(style.title)
+                                    .truncate()
+                                    .child(title(&s.track)),
+                            )
+                            .child(text(13.).truncate().child(artist(&s.track))),
+                    ),
             )
+            .when(w >= 760., |d| d.child(self.timeline(s, w * 0.24, cx)))
+            .child(self.keys(s, 48. * zoom, cx));
+        self.deck(body, footer, w, h)
     }
 }
