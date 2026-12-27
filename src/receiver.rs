@@ -1,6 +1,6 @@
 use super::*;
 use display::{clock, time};
-use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
+use gpui::{Animation, AnimationExt, ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
 use theme::{Theme::*, artwork, photo};
@@ -56,16 +56,66 @@ fn when_visible(action: impl FnOnce(&mut App) + 'static) -> gpui::Canvas<()> {
 
 impl Player {
     pub fn cover(&self, url: Option<&CoverUrl>, side: f32, owner: gpui::WeakEntity<Self>) -> Div {
+        self.cover_tile(url, side, owner, None)
+    }
+
+    fn cover_tile(
+        &self,
+        url: Option<&CoverUrl>,
+        side: f32,
+        owner: gpui::WeakEntity<Self>,
+        previous: Option<&Arc<gpui::RenderImage>>,
+    ) -> Div {
         let cover = url.and_then(|url| self.covers.get(url));
-        let image = match cover.and_then(artwork::Cover::image) {
-            Some(img) => gpui::img(img.clone()),
-            None => photo!("record"),
+        let tile = div().relative().size(px(side)).flex_shrink_0();
+        let tile = match (cover.and_then(artwork::Cover::image), previous) {
+            (Some(img), previous) => {
+                let previous = previous.cloned();
+                let duration = if previous.is_some() { 300 } else { 250 };
+                tile.child(
+                    div()
+                        .size_full()
+                        .child(
+                            gpui::img(img.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        )
+                        .with_animation(
+                            ("artwork", img.id.0),
+                            Animation::new(Duration::from_millis(duration))
+                                .with_easing(gpui::ease_in_out),
+                            move |tile, t| match &previous {
+                                Some(image) if t < 1. => tile.child(
+                                    gpui::img(image.clone())
+                                        .absolute()
+                                        .inset_0()
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .opacity(1. - t),
+                                ),
+                                _ => tile.opacity(0.55 + 0.45 * t),
+                            },
+                        ),
+                )
+            }
+            (None, Some(image)) => tile.child(
+                gpui::img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            ),
+            (None, None) => {
+                let record = photo!("record").size_full().object_fit(ObjectFit::Cover);
+                if matches!(cover, Some(artwork::Cover::Loading)) && self.window_visible {
+                    tile.child(record.with_animation(
+                        "loading-artwork",
+                        Animation::new(Duration::from_millis(950)).with_max_fps(24.),
+                        |art, t| art.opacity(1. - 0.25 * gpui::bounce(gpui::ease_in_out)(t)),
+                    ))
+                } else {
+                    tile.child(record)
+                }
+            }
         };
-        let tile = div()
-            .relative()
-            .size(px(side))
-            .flex_shrink_0()
-            .child(image.size_full().object_fit(ObjectFit::Cover));
         let Some(url) = url.filter(|_| !self.clearing).cloned() else {
             return tile;
         };
@@ -80,6 +130,25 @@ impl Player {
             }
         }))
     }
+    fn album(&self, state: &Playback, side: f32, cx: &Context<Self>) -> Div {
+        let previous = self
+            .motion
+            .previous_cover
+            .as_ref()
+            .and_then(|url| self.covers.get(url))
+            .and_then(artwork::Cover::image);
+        self.cover_tile(state.track.cover.as_ref(), side, cx.weak_entity(), previous)
+    }
+
+    fn metadata_entry(&self, line: Div) -> Div {
+        let fade = self.motion.track_fade;
+        match self.theme {
+            Contemporary => line.relative().top(px(7. * fade)).opacity(1. - 0.85 * fade),
+            Vintage => line.opacity(1. - 0.65 * fade),
+            Millennium => line.opacity(1. - 0.2 * (fade * 4.).ceil()),
+        }
+    }
+
     fn dial(&self, s: &Playback, side: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let ms = duration(s);
         let ring = self.progress_view(s, Layout::Ring, side, cx);
@@ -91,7 +160,7 @@ impl Player {
             .size(px(side))
             .flex_shrink_0()
             .child(div().absolute().size_full().child(ring))
-            .child(self.cover(s.track.cover.as_ref(), side * 0.62, cx.weak_entity()))
+            .child(self.album(s, side * 0.62, cx))
             .child(
                 row()
                     .absolute()
@@ -154,6 +223,7 @@ impl Player {
                 Vintage => Some(artwork!("vintage-key")),
                 Millennium => Some(artwork!("millennium-key")),
             };
+            let depth = self.motion.depth(self.choices.borrow().len());
             keys = keys.child(
                 self.target(Choice::Request(Action::Control(c)), cx)
                     .relative()
@@ -167,6 +237,23 @@ impl Player {
                                 .inset_0()
                                 .size_full()
                                 .object_fit(ObjectFit::Fill),
+                        )
+                    })
+                    .when(t == Vintage && depth > 0., |key| {
+                        key.top(px(3. * depth)).child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_sm()
+                                .bg(rgb(0xffb345).opacity(0.28 * depth)),
+                        )
+                    })
+                    .when(t == Millennium && depth > 0., |key| {
+                        key.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(rgb(0x91dcff).opacity(0.25 * depth)),
                         )
                     })
                     .child(icon.size(px(unit * 0.45))),
@@ -231,23 +318,23 @@ impl Player {
                     d.child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
                 })
                 .when(t != Contemporary, |d| {
-                    d.child(self.cover(
-                        s.track.cover.as_ref(),
-                        (w * 0.24).min(h * 0.40),
-                        cx.weak_entity(),
-                    ))
+                    d.child(self.album(s, (w * 0.24).min(h * 0.40), cx))
                 })
                 .child(
-                    t.heading(&name, w * 0.28, 56. * u)
-                        .max_w_full()
-                        .truncate()
-                        .text_center(),
+                    self.metadata_entry(
+                        t.heading(&name, w * 0.28, 56. * u)
+                            .max_w_full()
+                            .truncate()
+                            .text_center(),
+                    ),
                 )
                 .child(
-                    sized_text((29. * u).max(14.))
-                        .max_w_full()
-                        .truncate()
-                        .child(artist(&s.track)),
+                    self.metadata_entry(
+                        sized_text((29. * u).max(14.))
+                            .max_w_full()
+                            .truncate()
+                            .child(artist(&s.track)),
+                    ),
                 )
                 .when(t == Contemporary, |d| d.child(self.keys(s, unit * 0.8, cx)));
             let body = row()
@@ -267,8 +354,8 @@ impl Player {
                 .child(self.keys(s, unit * 0.82, cx));
             return self.deck(body, footer, w, h);
         }
-        let name = self.playback_title(s, &name, u, cx);
-        let info = self.playback_subtitle(s, u, cx);
+        let name = self.metadata_entry(self.playback_title(s, &name, u, cx));
+        let info = self.metadata_entry(self.playback_subtitle(s, u, cx));
         let queue = self.target(Choice::Queue, cx).px_2().child(
             t.label("☰   Queue")
                 .text_size(px((27. * u).max(14.)))
@@ -394,18 +481,14 @@ impl Player {
                         .child(t.label("Elapsed"))
                         .child(text(60. * u).child(time(elapsed(s)))),
                 )
-                .child(self.cover(
-                    s.track.cover.as_ref(),
-                    (h * 0.41).min(w * 0.25),
-                    cx.weak_entity(),
-                ))
+                .child(self.album(s, (h * 0.41).min(w * 0.25), cx))
         } else {
             let cover_side = (h * 0.48).min(w * 0.29);
             let gap = 82. * u;
             row()
                 .h(relative(0.6))
                 .gap(px(gap))
-                .child(self.cover(s.track.cover.as_ref(), cover_side, cx.weak_entity()))
+                .child(self.album(s, cover_side, cx))
                 .child(
                     col()
                         .flex_1()

@@ -906,6 +906,13 @@ impl Render for Player {
             .route(self.page, self.queue_focus.is_some(), &self.screen);
         self.motion.update(focus, window, cx);
         self.retain_art(cx);
+        let album = match (&self.screen, self.page) {
+            (Screen::Player(state), Playing) if self.window_visible && !cx.reduce_motion() => {
+                state.track.cover.as_ref()
+            }
+            _ => None,
+        };
+        self.motion.album(album, &self.covers);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
         for view in [&self.title_scroll, &self.subtitle_scroll] {

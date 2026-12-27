@@ -22,6 +22,10 @@ pub struct Motion {
     progress: f32,
     pressed: Option<(usize, Instant)>,
     depth: f32,
+    track_changed: Option<Instant>,
+    displayed: Option<CoverUrl>,
+    pub previous_cover: Option<CoverUrl>,
+    pub track_fade: f32,
 }
 
 struct Scroll {
@@ -71,6 +75,7 @@ impl Motion {
             1.
         };
         self.entered = Some(Instant::now());
+        self.previous_cover = None;
         self.scroll = None;
         self.pressed = None;
         self.focus = None;
@@ -86,6 +91,37 @@ impl Motion {
         target + distance.clamp(-1., 1.) * (1. - self.progress).powi(3)
     }
 
+    pub fn change_track(&mut self, old: &Track, new: &Track) {
+        if old.uri() == new.uri()
+            && (old.uri().is_some() || (old.title == new.title && old.artist == new.artist))
+        {
+            return;
+        }
+        self.track_changed = Some(Instant::now());
+    }
+
+    pub fn album(&mut self, url: Option<&CoverUrl>, covers: &HashMap<CoverUrl, artwork::Cover>) {
+        let Some(url) = url else {
+            self.displayed = None;
+            self.previous_cover = None;
+            return;
+        };
+        match covers.get(url) {
+            Some(artwork::Cover::Ready(..)) => {
+                if self.displayed.as_ref() != Some(url) {
+                    self.previous_cover = self.displayed.replace(url.clone());
+                } else if self.previous_cover == self.displayed {
+                    self.previous_cover = None;
+                }
+            }
+            Some(artwork::Cover::Failed(_)) => {
+                self.displayed = None;
+                self.previous_cover = None;
+            }
+            _ => self.previous_cover = self.displayed.clone(),
+        }
+    }
+
     pub fn press(&mut self, id: usize) {
         self.pressed = Some((id, Instant::now()));
     }
@@ -98,6 +134,13 @@ impl Motion {
             self.changed = Some(now);
         }
         let animate = window.is_visible() && !cx.reduce_motion();
+        self.track_fade = self.track_changed.filter(|_| animate).map_or(0., |start| {
+            let time = (now.duration_since(start).as_secs_f32() / 0.3).min(1.);
+            1. - gpui::ease_in_out(time)
+        });
+        if self.track_fade == 0. {
+            self.track_changed = None;
+        }
         self.offset = self.entered.filter(|_| animate).map_or(0., |start| {
             let duration = if self.details_only { 0.18 } else { 0.22 };
             let time = now.duration_since(start).as_secs_f32() / duration;
@@ -132,6 +175,7 @@ impl Motion {
         }
         if self.progress < 1.
             || self.pressed.is_some()
+            || self.track_fade > 0.
             || self.offset != 0.
             || self.scroll.is_some()
         {
@@ -195,4 +239,43 @@ fn playback_refresh_does_not_restart_page_entry() {
     motion.entered = None;
     motion.route(Page::Playing, true, &Screen::Checking);
     assert!(motion.entered.is_none());
+}
+
+#[test]
+fn track_changes_ignore_progress_and_late_artwork() {
+    let mut motion = Motion::default();
+    let mut orbit = Track::default();
+    orbit.title = Some(soloist::TrackTitle::try_new("Orbit").expect("title"));
+    orbit.cover = Some(CoverUrl::try_new("https://i.scdn.co/image/demo").expect("cover"));
+    let mut updated = orbit.clone();
+    updated.cover = None;
+    motion.change_track(&orbit, &updated);
+    assert!(motion.track_changed.is_none());
+    motion.change_track(&orbit, &Track::default());
+    assert!(motion.track_changed.is_some());
+}
+
+#[test]
+fn album_waits_for_the_requested_image_and_skips_late_downloads() {
+    let mut motion = Motion::default();
+    let mut covers = HashMap::new();
+    let image = || {
+        artwork::Cover::Ready(
+            Arc::new(gpui::RenderImage::new(Vec::new())),
+            std::time::SystemTime::now(),
+        )
+    };
+    let first = CoverUrl::try_new("https://i.scdn.co/image/first").expect("cover");
+    let skipped = CoverUrl::try_new("https://i.scdn.co/image/skipped").expect("cover");
+    let next = CoverUrl::try_new("https://i.scdn.co/image/next").expect("cover");
+    covers.insert(first.clone(), image());
+    motion.album(Some(&first), &covers);
+    motion.album(Some(&skipped), &covers);
+    covers.insert(skipped, image());
+    motion.album(Some(&next), &covers);
+    assert_eq!(motion.displayed.as_ref(), Some(&first));
+    covers.insert(next.clone(), image());
+    motion.album(Some(&next), &covers);
+    assert_eq!(motion.previous_cover, Some(first));
+    assert_eq!(motion.displayed, Some(next));
 }

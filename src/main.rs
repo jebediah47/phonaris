@@ -245,6 +245,11 @@ impl Player {
             self.progress = None;
         }
         if let Ok(Screen::Player(state)) = &result {
+            if self.page == Page::Playing
+                && let Screen::Player(old) = &self.screen
+            {
+                self.motion.change_track(&old.track, &state.track);
+            }
             self.queue_focus = self.queue_focus.map(|i| i.min(state.queue.len()));
         }
         if matches!(result, Err(Error::CommandFailed)) && matches!(self.screen, Screen::Player(_)) {
