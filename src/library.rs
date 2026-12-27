@@ -85,7 +85,7 @@ impl Library {
         }
     }
 
-    pub fn connect(&mut self, tv: bool, cx: &mut Context<Player>) {
+    pub fn connect(&mut self, cx: &mut Context<Player>) {
         if self.busy.is_some() {
             return;
         }
@@ -106,15 +106,9 @@ impl Library {
         };
         let Ok(url) = login.url() else { return };
         self.waiting = true;
-        if tv {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
-            self.message = Some(
-                "Sign-in link copied. Paste it in a browser on this device within three minutes.",
-            );
-        } else {
-            cx.open_url(&url);
-            self.message = Some("Approve playlist access in your browser.");
-        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+        self.message =
+            Some("Sign-in link copied. Paste it in a browser on this device within three minutes.");
         self.fetch(0, Some(login), cx);
     }
 

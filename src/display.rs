@@ -9,7 +9,6 @@ use gpui::{
 mod marquee;
 mod metadata;
 pub use marquee::{Marquee, MarqueeLine, MarqueeMotion};
-pub use metadata::MetadataSize;
 
 pub fn time(ms: Option<u64>) -> String {
     ms.map(|n| format!("{:02}:{:02}", n / 60000, n / 1000 % 60))

@@ -2,9 +2,9 @@
 
 ![Three Phonaris receiver designs in black aluminum, brushed silver and warm champagne](docs/images/phonaris-hi-fi.jpg)
 
-Phonaris turns a Mac or Linux desktop into a hi-fi receiver for Spotify. Pick a record on your phone, select your **Phonaris** receiver in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
+Phonaris turns a Mac or Linux computer connected to a TV into a hi-fi receiver for Spotify. Pick a record on your phone, select your **Phonaris** receiver in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
 
-[Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Full design board](design.svg)
+[Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Original design board](design.svg)
 
 ## Choose your receiver
 
@@ -47,7 +47,7 @@ Home shows recently played tracks and playlists. Swipe horizontally or move focu
 
 1. Create a Web API app and register `http://127.0.0.1:8888/callback` as its redirect URI. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 2. Copy the app’s **Client ID**, press **H** in Phonaris, and choose **Link library → Paste client ID**.
-3. Choose **Sign in with Spotify**. In TV mode, use **Copy sign-in link** and open it in a browser on the computer running Phonaris. Use the same Spotify account you use for playback and approve access to playlists, Liked Songs, and playback control.
+3. Choose **Copy sign-in link** and open it in a browser on the computer running Phonaris. Use the same Spotify account you use for playback and approve access to playlists, Liked Songs, and playback control.
 
 Choose **Search** inside a playlist to find a track by title, artist or album. Type on your keyboard, or enable **Settings → Display → On-screen keyboard** to select letters with a remote. The on-screen keyboard is off by default. **Done** keeps the results visible, and **Clear search** restores the full list where you left off.
 
@@ -59,7 +59,7 @@ Anyone using this receiver can browse the linked playlists. Spotify limits track
 
 ## Player controls
 
-Phonaris opens in widescreen TV mode. Use the arrow keys or **Tab** to move, **Enter** to select, and **Esc** to go back. For a desk setup, turn off **Settings → Display → TV mode** and resize the window for the compact player.
+Phonaris opens in a widescreen window. Use the arrow keys or **Tab** to move, **Enter** to select, and **Esc** to go back. Open **Settings → Display → Full screen** to fill the TV.
 
 | Key | Action |
 | --- | --- |
@@ -68,7 +68,6 @@ Phonaris opens in widescreen TV mode. Use the arrow keys or **Tab** to move, **E
 | **Q** | Open the queue |
 | **T** | Change the hi-fi theme |
 | **S** | Open Settings |
-| **M** | Switch between the compact and mini players with TV mode off |
 
 Open **Settings → Audio** to adjust receiver volume and see the stream quality Soloist reports. To change playback quality, select Phonaris in Spotify’s devices menu and choose **Change quality settings**.
 
@@ -85,7 +84,7 @@ cd phonaris
 
 Install the [demo prerequisites](#try-the-demo) for your platform, then run `./scripts/demo` to build and open a local player with sample tracks. Close the window and rerun the command after an edit to see your changes.
 
-- **Working on the player?** Start with [src/player.rs](src/player.rs) for the GPUI player view and [src/theme.rs](src/theme.rs) for the three hi-fi themes.
+- **Working on the player?** Start with [src/receiver.rs](src/receiver.rs) for the widescreen player view and [src/theme.rs](src/theme.rs) for the three hi-fi themes.
 - **Working on the receiver?** The [Soloist crate](crates/soloist/src/) handles receiver setup and WebSocket communication. Run `cargo test --locked -p soloist` to test it on its own.
 
 Before opening a pull request, run `./scripts/check` from the repository root. It checks formatting, runs Clippy and the workspace tests, and builds the app for your platform.
