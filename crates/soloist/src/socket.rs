@@ -105,12 +105,22 @@ pub(super) struct Snapshot {
     volume: Option<Volume>,
 }
 
+fn playback_context(value: Option<serde_json::Value>) -> (Option<Track>, Option<SpotifyUri>) {
+    let context = value.and_then(|c| Track::try_from(c).ok());
+    let album = context
+        .as_ref()
+        .and_then(Track::uri)
+        .filter(|uri| uri.starts_with("spotify:album:"))
+        .cloned();
+    (context.filter(Track::is_playlist), album)
+}
+
 impl Snapshot {
     pub(super) fn playback(self) -> Playback {
         let audio = self
             .audio_quality
             .and_then(|value| AudioQuality::deserialize(value).ok());
-        let context = self.context.and_then(|c| Track::try_from(c).ok());
+        let (playlist, album_context) = playback_context(self.context);
         let mut state = Playback {
             active_device: None,
             status: self.status,
@@ -118,12 +128,8 @@ impl Snapshot {
             source_bit_depth: audio
                 .filter(|q| q.tier == Quality::Lossless)
                 .and_then(|q| q.source_bit_depth),
-            album_context: context
-                .as_ref()
-                .and_then(Track::uri)
-                .filter(|uri| uri.starts_with("spotify:album:"))
-                .cloned(),
-            playlist: context.filter(Track::is_playlist),
+            album_context,
+            playlist,
             track: self.item.unwrap_or_default(),
             position_ms: None,
             position_at: Instant::now(),
@@ -203,6 +209,9 @@ enum Event {
     },
     PlaybackState(Box<Snapshot>),
     QueueChanged(Queue),
+    ContextChanged {
+        context: Option<serde_json::Value>,
+    },
     VolumeChanged {
         volume: Volume,
     },
@@ -330,6 +339,9 @@ impl Connection {
         };
         match event {
             Event::QueueChanged(queue) => queue.apply(state),
+            Event::ContextChanged { context } => {
+                (state.playlist, state.album_context) = playback_context(context)
+            }
             Event::PositionSync { position } => position.apply(state),
             Event::VolumeChanged { volume } => state.volume = Some(volume),
             Event::DeviceChanged { .. } => state.active_device.clone_from(&self.active_device),
@@ -643,6 +655,8 @@ mod tests {
             send!(json!({"type":"queue_changed","previous":[],"upcoming":[]}));
             send!(json!({"type":"position_sync","position":{"position_ms":1200,"speed":0.0}}));
             send!(json!({"type":"volume_changed","volume":50}));
+            send!(json!({"type":"context_changed","context":{"uri":"spotify:album:demo"}}));
+            send!(json!({"type":"context_changed","context":null}));
             for level in [55, 60] {
                 expect_command!(json!({"type":"command","command":"set_volume","volume":level}));
                 send!(json!({"type":"command_result","command":"set_volume"}));
@@ -692,6 +706,15 @@ mod tests {
                 ),
                 (Some(1200), Some(50))
             );
+            let album = client.next_update().await.expect("context").expect("state");
+            assert!(album.album_context.is_some());
+            let cleared = client
+                .next_update()
+                .await
+                .expect("clear context")
+                .expect("state");
+            assert!(cleared.album_context.is_none());
+            assert_eq!(cleared.track, state.track);
             for level in [55, 60] {
                 client
                     .control(Control::SetVolume(Volume::try_new(level).expect("volume")))
