@@ -75,7 +75,13 @@ impl Player {
                     }))
             })
     }
-    fn queue(&self, state: &Playback, focus: usize, rows: usize, cx: &mut Context<Self>) -> Div {
+    pub fn queue(
+        &self,
+        state: &Playback,
+        focus: usize,
+        rows: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let s = self.theme.style();
         let start = focus
             .saturating_sub(rows / 2)
@@ -102,7 +108,11 @@ impl Player {
                             .px_2()
                             .gap_2()
                             .border_2()
-                            .border_color(rgb(if i == focus { s.active } else { s.surface }))
+                            .border_color(rgb(if self.keyboard_focus && i == focus {
+                                s.active
+                            } else {
+                                s.surface
+                            }))
                             .text_color(rgb(if playing { s.active } else { s.text }))
                             .text_sm()
                             .font_weight(if playing {
@@ -114,6 +124,7 @@ impl Player {
                                 d.cursor_pointer()
                                     .hover(|style| style.text_color(rgb(s.active)))
                                     .on_click(cx.listener(move |player, _, _, cx| {
+                                        player.queue_focus = None;
                                         player.request(Action::Control(control.clone()), cx)
                                     }))
                             })
@@ -185,10 +196,13 @@ impl Player {
                     .gap_3()
                     .child(
                         div()
-                            .id("Refresh")
+                            .id("Settings")
                             .cursor_pointer()
                             .child(self.theme.mark().w(px(38.)).h(px(24.)))
-                            .on_click(cx.listener(|p, _, _, cx| p.request(Action::Check, cx))),
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.navigate(Page::Settings);
+                                cx.notify()
+                            })),
                     )
                     .child(
                         div()
@@ -439,12 +453,15 @@ impl Player {
                     })
                     .child(
                         self.theme
-                            .label("Refresh")
+                            .label("Settings")
                             .text_color(rgb(s.secondary))
-                            .id("Refresh")
+                            .id("Settings")
                             .cursor_pointer()
                             .hover(|h| h.text_color(rgb(s.active)))
-                            .on_click(cx.listener(|p, _, _, cx| p.request(Action::Check, cx))),
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.navigate(Page::Settings);
+                                cx.notify()
+                            })),
                     ),
             );
         root.child(
