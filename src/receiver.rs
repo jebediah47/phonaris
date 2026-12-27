@@ -814,6 +814,13 @@ impl Player {
                                     .child(title(&s.track)),
                             )
                             .child(text(13.).truncate().child(artist(&s.track))),
+                    )
+                    .when(
+                        self.library
+                            .now
+                            .liked
+                            .unwrap_or_else(|| self.library.liked_songs.contains(&s.track)),
+                        |d| d.child(t.liked_indicator().size(px(26. * zoom)).flex_none()),
                     ),
             )
             .when(w >= 760., |d| d.child(self.timeline(s, w * 0.24, cx)))
