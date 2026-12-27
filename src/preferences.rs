@@ -1,3 +1,4 @@
+use soloist::Volume;
 use std::{env, fs, io, path::PathBuf};
 
 fn directory() -> Option<PathBuf> {
@@ -20,6 +21,23 @@ pub fn write(name: &str, value: &str) -> io::Result<()> {
     let dir = directory().ok_or(io::ErrorKind::NotFound)?;
     fs::create_dir_all(&dir)?;
     fs::write(dir.join(name), value)
+}
+
+fn write_atomic(name: &str, value: &str) -> io::Result<()> {
+    let dir = directory().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(&dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    io::Write::write_all(&mut file, value.as_bytes())?;
+    file.persist(dir.join(name))?;
+    Ok(())
+}
+
+pub fn load_volume() -> Option<Volume> {
+    serde_json::from_str(&read("volume")).ok()
+}
+
+pub fn save_volume(volume: Volume) -> io::Result<()> {
+    write_atomic("volume", &volume.to_string())
 }
 
 pub fn load_on_screen_keyboard() -> bool {
@@ -65,11 +83,7 @@ impl ReceiverName {
 
     pub fn save_custom(&mut self, value: &str) -> io::Result<()> {
         let value = valid_device_name(value).ok_or(io::ErrorKind::InvalidInput)?;
-        let dir = directory().ok_or(io::ErrorKind::NotFound)?;
-        fs::create_dir_all(&dir)?;
-        let file = tempfile::NamedTempFile::new_in(&dir)?;
-        io::Write::write_all(&mut file.as_file(), value.as_bytes())?;
-        file.persist(dir.join("device-name"))?;
+        write_atomic("device-name", value)?;
         self.custom = Some(value.to_owned());
         Ok(())
     }
