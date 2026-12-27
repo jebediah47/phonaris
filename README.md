@@ -27,7 +27,9 @@ Resize below 840 × 475 for the desktop player.
 
 Contemporary Hi-Fi is the default. Choose Vintage or Millennium during setup, or press **T** in the player to reopen the same selector. Phonaris stores the choice in `~/.config/phonaris/theme`. Each demo uses its own temporary preference.
 
-Click the scale to seek. **Space** toggles playback, **Q** opens the queue, **↑** and **↓** move focus, **Enter** plays the focused item, **Esc** returns to the player and **R** refreshes the snapshot. The index counts items in the queue window reported by Soloist. Press **M** to switch between the 360 × 80 mini player and the 704 × 264 desktop player.
+Your theme applies to setup, Home, the queue, Settings and the player. The playhead advances locally at up to 15 Hz while playing and visible. Click the dial or scale to seek.
+
+**Space** toggles playback, **Q** opens the queue, **↑** and **↓** move focus, **Enter** plays the focused item, **Esc** returns to the player and **R** refreshes the snapshot. The index counts items in the queue window reported by Soloist. Press **M** to switch between the 360 × 80 mini player and the 704 × 264 desktop player.
 
 See [design.md](design.md) for the visual specifications and [assets/fonts](assets/fonts/) for the bundled font licenses.
 

@@ -10,6 +10,7 @@ pub enum Layout {
     Ring,
     #[default]
     Ruler,
+    Strip,
 }
 
 #[derive(Default)]
@@ -64,6 +65,7 @@ impl Player {
         let height = match layout {
             Layout::Ring => width,
             Layout::Ruler if theme == Theme::Vintage => 86.,
+            Layout::Strip if theme == Theme::Vintage => 52.,
             _ => 40.,
         };
         div().w_full().h(px(height)).child(
@@ -133,6 +135,7 @@ impl Render for Progress {
         match self.layout {
             Layout::Ring => self.ring(),
             Layout::Ruler => display::scale(self.theme, self.width, self.duration, self.fraction),
+            Layout::Strip => self.strip(),
         }
     }
 }
@@ -179,6 +182,70 @@ impl Progress {
         .absolute();
 
         div().size_full().relative().child(ring)
+    }
+
+    fn strip(&self) -> Div {
+        let vintage = self.theme == Theme::Vintage;
+        let digital = self.theme == Theme::Millennium;
+        let count = (self.width / 6.).clamp(10., 90.) as usize;
+        let step = self.width / count as f32;
+        let center = self.center.clone();
+        let mut strip = div().size_full().relative().child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, _, _| center.set(bounds.center()),
+            )
+            .absolute()
+            .size_full(),
+        );
+        if vintage {
+            strip = strip.child(
+                theme::artwork!("dial")
+                    .absolute()
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Fill),
+            );
+        }
+        for i in 0..count {
+            let on = self.fraction.is_some_and(|p| (i as f32) < p * count as f32);
+            let h = if digital {
+                10.
+            } else if i % 10 == 0 {
+                22.
+            } else if i % 5 == 0 {
+                14.
+            } else {
+                7.
+            };
+            let color = if vintage {
+                0x523319
+            } else if on {
+                self.theme.style().active
+            } else {
+                0x485a60
+            };
+            strip = strip.child(
+                div()
+                    .absolute()
+                    .left(px(step * i as f32))
+                    .top(px(if vintage { 44. - h } else { 20. - h / 2. }))
+                    .w(px(if digital { step - 1.5 } else { 1.5 }))
+                    .h(px(h))
+                    .bg(rgb(color)),
+            );
+        }
+        if !digital && let Some(part) = self.fraction {
+            strip = strip.child(
+                div()
+                    .absolute()
+                    .left(px(part * self.width))
+                    .top(px(4.))
+                    .h(px(if vintage { 42. } else { 32. }))
+                    .w(px(2.))
+                    .bg(rgb(self.theme.style().active)),
+            );
+        }
+        strip
     }
 }
 

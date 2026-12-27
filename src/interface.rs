@@ -1,7 +1,8 @@
 use super::*;
+use display::display_title;
 use gpui::{Div, FontWeight, ObjectFit, Stateful, StyledImage, relative, rems};
 use soloist::{Quality, Volume};
-use theme::{artwork, photo};
+use theme::{Theme::*, artwork, photo};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -30,8 +31,6 @@ pub enum Choice {
     Fullscreen,
     Compact,
 }
-const MINT: u32 = 0x96d9bd;
-const MUTED: u32 = 0xb7c0bd;
 fn stream_quality(state: Option<&Playback>) -> String {
     let Some(state) = state else {
         return "Waiting for Spotify".into();
@@ -67,17 +66,80 @@ pub fn text(size: f32) -> Div {
         .text_size(rems(size / 16.))
         .line_height(rems(size * 1.35 / 16.))
 }
-fn hint() -> Div {
-    text(16.).text_color(rgb(MUTED))
-}
-fn heading() -> Div {
-    text(36.).font_weight(FontWeight::MEDIUM)
-}
-fn logo() -> gpui::Img {
-    Theme::Contemporary.logo().w(rems(10.44)).h(rems(1.875))
+impl Theme {
+    fn hint(self) -> Div {
+        text(if self == Millennium { 14. } else { 16. }).text_color(rgb(self.style().secondary))
+    }
+    pub fn heading(self, label: &str, width: f32, size: f32) -> Div {
+        if self == Millennium {
+            let cells = label.chars().count() as f32 * 24.;
+            let unit = (size / 32.).min(width / cells).max(0.7);
+            display_title(self, label, width + 1., unit).w(px(width.min(cells * unit)))
+        } else {
+            div()
+                .font_weight(if self == Vintage {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_size(px(size))
+                .line_height(px(size * 1.24))
+                .child(label.to_owned())
+        }
+    }
+    fn brand(self) -> gpui::Img {
+        self.logo().w(rems(10.44)).h(rems(1.875))
+    }
 }
 
 impl Player {
+    pub fn deck(&self, content: Div, footer: Div, w: f32, h: f32) -> Div {
+        let t = self.theme;
+        let digital = t == Millennium;
+        let height = h.max(440.);
+        let inset = px((w * 0.055).max(16.));
+        let strip = height * if digital { 0.20 } else { 0.16 };
+        col()
+            .relative()
+            .flex_shrink_0()
+            .min_h(px(height))
+            .child(t.panel().absolute().size_full().object_fit(ObjectFit::Fill))
+            .child(
+                col()
+                    .relative()
+                    .justify_center()
+                    .flex_grow(1.)
+                    .min_h(px(height - strip))
+                    .px(inset)
+                    .pt(px(height * if digital { 0.07 } else { 0.04 }))
+                    .pb(px(height * 0.045))
+                    .child(content)
+                    .when(self.preference_error, |d| {
+                        d.child(t.hint().child("Theme could not be saved."))
+                    })
+                    .when_some(self.message.clone(), |d, m| {
+                        d.child(t.hint().text_color(rgb(t.style().active)).child(m))
+                    })
+                    .when_some(
+                        self.progress.filter(|_| {
+                            !matches!(self.screen, Screen::Checking | Screen::Player(_))
+                        }),
+                        |d, m| d.child(t.hint().child(m)),
+                    ),
+            )
+            .child(
+                row()
+                    .relative()
+                    .min_h(px(strip))
+                    .px(inset)
+                    .py_2()
+                    .when(t == Vintage, |d| {
+                        d.border_t_1().border_color(rgb(t.divider()))
+                    })
+                    .child(footer.w_full().flex_wrap().gap_2()),
+            )
+    }
+
     pub fn navigate(&mut self, page: Page) {
         self.scroll.set_offset(Default::default());
         self.page = page;
@@ -157,11 +219,7 @@ impl Player {
         let id = choices.len();
         let anchor = gpui::ScrollAnchor::for_handle(self.scroll.clone());
         choices.push((item.clone(), anchor.clone()));
-        let active = if self.page == Playing {
-            self.theme.style().active
-        } else {
-            MINT
-        };
+        let active = self.theme.style().active;
         row()
             .id(("choice", id))
             .anchor_scroll(Some(anchor))
@@ -185,16 +243,49 @@ impl Player {
             }))
     }
     fn button(&self, label: &'static str, item: Choice, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let key = match t {
+            Vintage => Some(artwork!("vintage-key")),
+            Millennium => Some(artwork!("millennium-key")),
+            Contemporary => None,
+        };
         self.target(item, cx)
+            .relative()
             .px_4()
             .py_2()
-            .bg(rgb(0x29302e))
-            .child(text(16.).child(label))
+            .when(t == Contemporary, |d| d.bg(rgb(0x29302e)))
+            .when_some(key, |d, key| {
+                d.child(
+                    key.absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
+            })
+            .child(
+                t.label(label)
+                    .relative()
+                    .text_size(rems(if t == Millennium { 0.81 } else { 1. })),
+            )
     }
     fn primary(&self, label: &'static str, item: Choice, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
         self.button(label, item, cx)
-            .bg(rgb(MINT))
-            .text_color(rgb(0x101514))
+            .when(t == Contemporary, |d| {
+                d.bg(rgb(t.style().active))
+                    .text_color(rgb(t.style().surface))
+            })
+            .when(t == Vintage, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_1()
+                        .h(px(3.))
+                        .w(px(25.))
+                        .bg(rgb(t.style().active)),
+                )
+            })
+            .when(t == Millennium, |d| d.text_color(rgb(t.style().active)))
             .font_weight(FontWeight::BOLD)
     }
     fn handle_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
@@ -278,55 +369,237 @@ impl Player {
         }
     }
 
-    fn appearance(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let side = (width * 0.88 - 36.) / 3.;
-        col()
-            .gap_5()
-            .child(logo())
-            .child(heading().child("Choose your Hi-Fi"))
-            .child(hint().child("You can change this anytime in Settings."))
-            .child(row().gap_3().children(Theme::ALL.map(|theme| {
-                let selected = self.theme == theme;
-                self.target(Choice::Theme(theme), cx)
-                    .flex_col()
-                    .p_1()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .child(theme.preview().w_full().h(px(side * 0.56)))
-                    .child(
-                        row()
-                            .justify_between()
-                            .w_full()
-                            .text_color(rgb(if selected { MINT } else { 0xf5f7f5 }))
-                            .child(text(if width < 650. { 12. } else { 19. }).child(theme.name()))
-                            .when(width > 720., |d| d.child(hint().child(theme.year()))),
-                    )
-            })))
+    fn welcome(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let (x, y, width) = match t {
+            Contemporary => (0.08, 0.28, 0.45),
+            Vintage => (0.22, 0.21, 0.41),
+            Millennium => (0.135, 0.07, 0.41),
+        };
+        let logo = if t == Millennium {
+            artwork!("millennium-bronze-logo")
+        } else {
+            t.logo()
+        };
+        let size = (width * w).min(h * 0.95);
+        div()
+            .size_full()
+            .relative()
             .child(
-                row()
-                    .justify_between()
-                    .child(self.button("←  Back", Choice::Back, cx))
-                    .child(hint().child("←  →    Choose      Enter    Select")),
+                t.welcome()
+                    .absolute()
+                    .size_full()
+                    .object_fit(ObjectFit::Fill),
+            )
+            .child(
+                col()
+                    .absolute()
+                    .left(px(w * x))
+                    .top(px(h * y))
+                    .gap(px(h * if t == Contemporary { 0.05 } else { 0.025 }))
+                    .child(logo.w(px(size)).h(px(size * 0.18)))
+                    .child(
+                        text(if t == Contemporary { 27. } else { 18. })
+                            .when(t != Contemporary, |d| d.text_color(rgb(0x241f19)))
+                            .child("High fidelity. Low overhead."),
+                    )
+                    .child(
+                        row().child(
+                            self.primary("Get Started", Choice::Go(Appearance), cx)
+                                .w(px((w * 0.18).max(145.)))
+                                .min_h(px(h * 0.085)),
+                        ),
+                    ),
             )
     }
 
-    fn setup(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    fn appearance(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let side = (w * 0.88 - 36.) / 3.;
+        let style = t.style();
+        let previews = row().gap_3().children(Theme::ALL.map(|theme| {
+            let selected = t == theme;
+            self.target(Choice::Theme(theme), cx)
+                .flex_col()
+                .p_1()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(theme.preview().w_full().h(px((side * 0.56).min(h * 0.32))))
+                .when(t != Vintage, |preview| {
+                    preview.child(
+                        row()
+                            .justify_between()
+                            .w_full()
+                            .when(t == Millennium, |d| d.bg(rgb(t.selection())).p_2())
+                            .text_color(rgb(if selected { style.active } else { style.text }))
+                            .child(
+                                text(if w < 650. {
+                                    11.
+                                } else if t == Millennium {
+                                    14.
+                                } else {
+                                    19.
+                                })
+                                .truncate()
+                                .child(theme.name()),
+                            )
+                            .when(w > 720., |d| {
+                                d.child(t.hint().font_family(style.clock).child(theme.year()))
+                            }),
+                    )
+                })
+        }));
+        let body = col()
+            .gap_4()
+            .when(t != Millennium, |d| d.child(t.brand()))
+            .child(
+                row()
+                    .justify_between()
+                    .child(t.heading("Choose your Hi-Fi", w * 0.69, (w * 0.042).max(24.)))
+                    .when(t == Millennium && w > 700., |d| d.child(t.brand())),
+            )
+            .child(t.hint().child("You can change this anytime in Settings."))
+            .child(previews)
+            .when(t == Vintage, |d| {
+                let selected = Theme::ALL.iter().position(|v| *v == t).unwrap_or_default();
+                let index = if self.keyboard_focus && self.cursor < 3 {
+                    self.cursor
+                } else {
+                    selected
+                };
+                d.child(
+                    row()
+                        .relative()
+                        .h(rems(3.9))
+                        .child(
+                            artwork!("dial")
+                                .absolute()
+                                .size_full()
+                                .object_fit(ObjectFit::Fill),
+                        )
+                        .children(Theme::ALL.map(|theme| {
+                            col()
+                                .relative()
+                                .flex_1()
+                                .px_3()
+                                .child(
+                                    row()
+                                        .justify_between()
+                                        .child(t.label(theme.name()))
+                                        .when(w > 580., |d| d.child(t.label(theme.year()))),
+                                )
+                                .child(row().justify_between().items_end().children((0..30).map(
+                                    |i| {
+                                        div()
+                                            .w(px(1.))
+                                            .h(px(if i % 5 == 0 { 14. } else { 7. }))
+                                            .bg(rgb(0x6a4621))
+                                    },
+                                )))
+                        }))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(relative((index as f32 + 0.5) / 3.))
+                                .w(px(3.))
+                                .h_full()
+                                .bg(rgb(style.active)),
+                        ),
+                )
+            });
+        self.deck(
+            body,
+            row()
+                .justify_between()
+                .child(self.button("←  Back", Choice::Back, cx))
+                .child(t.hint().child("←  →    Choose      Enter    Select")),
+            w,
+            h,
+        )
+    }
+
+    fn meter(width: f32, stage: usize) -> Div {
+        let height = width * 0.3235;
+        let needle = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let at = |x, y| bounds.origin + gpui::point(px(width * x), px(height * y));
+                let (start, end) = match stage {
+                    0 => (at(0.145, 0.56), at(0.22, 0.97)),
+                    1 => (at(0.5, 0.27), at(0.5, 0.97)),
+                    _ => (at(0.855, 0.56), at(0.78, 0.97)),
+                };
+                let mut path = gpui::PathBuilder::stroke(px((width * 0.006).max(2.)));
+                path.move_to(start);
+                path.line_to(end);
+                if let Ok(p) = path.build() {
+                    window.paint_path(p, rgb(Vintage.style().active))
+                }
+            },
+        );
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .flex_shrink_0()
+            .child(photo!("vintage-meter").absolute().size_full())
+            .child(needle.absolute().size_full())
+            .children(
+                ["GET KEY", "PASTE", "READY"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, label)| {
+                        div()
+                            .absolute()
+                            .left(relative([0.04, 0.4, 0.76][i]))
+                            .w(relative(0.2))
+                            .text_center()
+                            .top(relative(if i == 1 { 0.09 } else { 0.37 }))
+                            .font_family("Archivo Narrow")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if stage == i {
+                                Vintage.style().active
+                            } else {
+                                Vintage.style().text
+                            }))
+                            .text_size(px((width * 0.035).max(10.)))
+                            .line_height(px(height * 0.16))
+                            .child(label)
+                    }),
+            )
+    }
+
+    fn segments(lit: usize) -> Div {
+        row().gap(px(2.)).children((0..42).map(|i| {
+            div().h(rems(0.8)).flex_1().bg(rgb(if i < lit {
+                Millennium.style().active
+            } else {
+                0x304550
+            }))
+        }))
+    }
+
+    fn setup(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let active = t.style().active;
         let button = |label, a, cx: &mut Context<Self>| self.button(label, Choice::Request(a), cx);
-        let mut body = col().gap_4().flex_1().min_w_0();
-        let mut actions = row().flex_wrap().gap_2();
+        let mut actions = row().gap_2().flex_wrap();
+        let size = (w * 0.041).clamp(23., 76.);
+        let heading = |label| t.heading(label, w * if w < 760. { 0.89 } else { 0.48 }, size);
+        let mut body = col().gap_4().justify_center().min_w_0();
         match self.screen {
             Screen::Checking => {
-                return col()
-                    .gap_5()
+                body = body
                     .items_center()
-                    .child(logo())
-                    .child(hint().child("Connecting to Soloist…"));
+                    .child(t.brand())
+                    .child(t.hint().child("Connecting to Soloist…"))
             }
             Screen::Install => {
                 body = body
-                    .child(heading().child("Set up Spotify Soloist"))
-                    .child(hint().child(
+                    .child(t.brand())
+                    .child(heading("Set up Spotify Soloist"))
+                    .child(t.hint().child(
                         "Install Spotify’s receiver for this user, or add soloist to your PATH.",
                     ));
                 actions = actions
@@ -334,89 +607,178 @@ impl Player {
                     .child(button("Check again", Action::Check, cx));
             }
             Screen::Key => {
-                body=body.child(heading().child("Connect Spotify"))
-                    .child(text(19.).child("01    Scan the code or open Spotify’s dashboard."))
-                    .child(text(19.).child("02    Create a Soloist API key with Premium. Copy it to this device and paste it here."));
-                if self.key.is_some() {
-                    body = body.child(
-                        hint()
-                            .text_color(rgb(MINT))
-                            .child("••••••••    Key pasted. Saving replaces any stored key."),
-                    );
+                let side = ((w * 0.295).min(h * 0.53) / 37.).max(5.).floor() * 37.;
+                let zoom = (w / 1152.).min(h / 648.).max(1.);
+                let copy_width = w * 0.89 - if w < 760. { 0. } else { side + 24. * zoom };
+                body = body.w(px(copy_width));
+                let pasted = self.key.is_some();
+                body = body
+                    .when(t != Millennium, |d| d.child(t.brand()))
+                    .child(heading("Connect Spotify"));
+                if pasted {
+                    body = body
+                        .child(text(20.).child("Save the key to start Phonaris."))
+                        .child(
+                            t.hint()
+                                .child("This replaces any key already saved on this device."),
+                        );
                     actions = actions
                         .child(self.primary("Save and start", Choice::Request(Action::Save), cx))
                         .child(button("Paste again", Action::Paste, cx));
                 } else {
+                    for (n, step) in [
+                        (
+                            "01",
+                            "Scan the code or select Get API key to open the Soloist dashboard.",
+                        ),
+                        (
+                            "02",
+                            "Create a key with Spotify Premium. Copy it to this device and select Paste key.",
+                        ),
+                    ] {
+                        body = body.child(
+                            row()
+                                .items_start()
+                                .gap_4()
+                                .child(
+                                    text(17.)
+                                        .text_color(rgb(active))
+                                        .font_family(t.style().clock)
+                                        .child(n),
+                                )
+                                .child(
+                                    text(if t == Millennium { 15. } else { 18. })
+                                        .w(px(copy_width - 56. * zoom))
+                                        .min_w_0()
+                                        .child(step),
+                                ),
+                        );
+                    }
                     actions = actions
                         .child(self.primary("Paste key", Choice::Request(Action::Paste), cx))
                         .child(button("Get API key ↗", Action::Dashboard, cx))
                         .child(button("Use saved key", Action::Start, cx));
                 }
+                if t == Vintage {
+                    body = body.child(Self::meter(
+                        (w * 0.46).min(h * 0.9).max(240.),
+                        usize::from(pasted),
+                    ))
+                }
+                if t == Millennium {
+                    body = body.child(Self::segments(if pasted { 28 } else { 2 }));
+                }
+                let panel = col()
+                    .relative()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .w(px(side))
+                    .h(px(side))
+                    .flex_shrink_0();
+                let panel = if pasted {
+                    panel
+                        .when(t == Vintage, |d| {
+                            d.child(
+                                artwork!("dial")
+                                    .absolute()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Fill),
+                            )
+                        })
+                        .child(t.key_icon().relative().size(px(side * 0.19)))
+                        .child(
+                            t.heading("Key pasted", side * 0.85, side * 0.085)
+                                .relative()
+                                .text_center(),
+                        )
+                        .child(
+                            text(19.)
+                                .relative()
+                                .text_color(rgb(active))
+                                .child("••••  ••••  ••••"),
+                        )
+                } else {
+                    panel.child(artwork!("dashboard").size(px(side)))
+                };
+                body = row()
+                    .gap_6()
+                    .justify_between()
+                    .when(w < 760., |d| d.flex_col())
+                    .child(body)
+                    .child(panel);
             }
             Screen::Connect => {
-                return col()
+                body = body
                     .items_center()
-                    .gap_3()
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_between()
-                            .child(hint().text_color(rgb(MINT)).child("●   Ready to play"))
-                            .child(self.button("⚙   Settings", Choice::Go(Settings), cx)),
-                    )
-                    .child(
-                        photo!("ready")
-                            .size(px((height * 0.4).min(width * 0.7)))
-                            .rounded_full(),
-                    )
-                    .child(heading().child(if self.owned {
-                        "Phonaris"
-                    } else {
-                        "Spotify Connect"
-                    }))
-                    .child(hint().child(if self.owned {
+                    .when(t == Contemporary, |d| {
+                        d.child(
+                            photo!("ready")
+                                .size(px((h * 0.4).min(w * 0.7)))
+                                .rounded_full(),
+                        )
+                    })
+                    .when(t == Vintage, |d| {
+                        d.child(t.logo().w(px(w * 0.4)).h(px(w * 0.075)))
+                            .child(Self::meter((w * 0.56).min(h * 1.25), 2))
+                    })
+                    .when(t == Millennium, |d| {
+                        d.child(t.mark().size(px((w * 0.08).max(54.))))
+                    })
+                    .when(t != Vintage || !self.owned, |d| {
+                        let name = if self.owned {
+                            "Phonaris"
+                        } else {
+                            "Spotify Connect"
+                        };
+                        d.child(
+                            t.heading(
+                                name,
+                                if t == Millennium { w * 0.52 } else { w * 0.8 },
+                                w * 0.07,
+                            )
+                            .text_center(),
+                        )
+                    })
+                    .child(t.hint().text_center().child(if self.owned {
                         "Open Spotify on the same network and choose Phonaris in Devices."
                     } else {
                         "Choose your Soloist receiver in Spotify’s devices menu."
                     }))
-                    .child(
-                        row()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(button("Check connection", Action::Check, cx))
-                            .when(self.owned, |d| {
-                                d.child(button("Stop and change key", Action::ChangeKey, cx))
-                            }),
-                    );
+                    .when(t == Millennium, |d| {
+                        d.child(Self::segments(42).w(px(w * 0.46)).mt_3())
+                    });
+                actions = actions
+                    .child(t.label("●  Ready to play").text_color(rgb(active)))
+                    .child(button("Check connection", Action::Check, cx))
+                    .when(self.owned, |d| {
+                        d.child(button("Stop and change key", Action::ChangeKey, cx))
+                    })
+                    .child(self.button("⚙   Settings", Choice::Go(Settings), cx));
             }
             Screen::Unavailable => {
                 body = body
-                    .child(heading().child("Check Spotify Soloist"))
-                    .child(hint().child("If Soloist is running, start it with --ws 127.0.0.1:0."));
+                    .child(t.brand())
+                    .child(heading("Check Spotify Soloist"))
+                    .child(
+                        t.hint()
+                            .child("If Soloist is running, start it with --ws 127.0.0.1:0."),
+                    );
                 actions = actions
                     .child(button("Refresh", Action::Check, cx))
                     .child(button("Reconnect", Action::Start, cx));
             }
             Screen::Player(_) => unreachable!(),
         }
-        // Keep each QR module and its quiet zone aligned to whole pixels.
-        let side = ((width * 0.29).min(height * 0.53) / 37.)
-            .clamp(5., 12.)
-            .floor()
-            * 37.;
-        col()
-            .gap_6()
-            .child(logo())
-            .child(
-                row()
-                    .gap_6()
-                    .when(width < 760., |d| d.flex_col())
-                    .child(body.child(actions))
-                    .when(matches!(self.screen, Screen::Key), |d| {
-                        d.child(artwork!("dashboard").size(px(side)).flex_shrink_0())
-                    }),
+        let footer = row()
+            .justify_between()
+            .when(
+                !matches!(self.screen, Screen::Checking | Screen::Connect),
+                |d| d.child(self.button("←  Back", Choice::Back, cx)),
             )
-            .child(row().child(self.button("←  Back", Choice::Back, cx)))
+            .child(actions)
+            .when(t == Millennium && w >= 940., |d| d.child(t.brand()));
+        self.deck(body, footer, w, h)
     }
 
     fn settings(
@@ -426,6 +788,9 @@ impl Player {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let t = self.theme;
+        let style = t.style();
+        let height = f32::from(window.viewport_size().height);
         let mut content = col().gap_4();
         let title = match self.page {
             Settings => {
@@ -449,14 +814,26 @@ impl Player {
                     if page == Connection && s.is_none() {
                         continue;
                     }
+                    let focused = self.keyboard_focus && self.cursor == self.choices.borrow().len();
                     menu = menu.child(
                         self.target(Choice::Go(page), cx)
                             .justify_between()
                             .px_4()
                             .h(rems(3.625))
-                            .bg(rgb(0x202624))
+                            .border_b_1()
+                            .when(!focused, |d| {
+                                d.border_color(gpui::transparent_black()).child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .w_full()
+                                        .h(px(1.))
+                                        .bg(rgb(t.divider())),
+                                )
+                            })
+                            .when(focused, |d| d.bg(rgb(t.selection())))
                             .child(text(19.).child(name))
-                            .child(hint().child(format!("{value}    ›"))),
+                            .child(t.hint().child(format!("{value}    ›"))),
                     );
                 }
                 content = content.child(row().gap_10().child(menu).when(width >= 840., |d| {
@@ -464,14 +841,23 @@ impl Player {
                         col()
                             .w(relative(0.39))
                             .gap_3()
-                            .child(self.theme.preview().w_full().h(px(width * 0.19)))
+                            .child(
+                                t.device()
+                                    .w_full()
+                                    .h(px((width * 0.27).min(height * 0.52)))
+                                    .object_fit(ObjectFit::Cover),
+                            )
                             .child(
                                 row()
                                     .justify_between()
                                     .child(text(20.).child(format!("{} Hi-Fi", self.theme.name())))
-                                    .child(hint().text_color(rgb(MINT)).child(self.theme.year())),
+                                    .child(
+                                        t.hint()
+                                            .text_color(rgb(style.active))
+                                            .child(self.theme.year()),
+                                    ),
                             )
-                            .child(hint().child("Saved on this device for all accounts.")),
+                            .child(t.hint().child("Saved on this device for all accounts.")),
                     )
                 }));
                 "Settings"
@@ -497,13 +883,13 @@ impl Player {
                 } else {
                     "your Soloist receiver"
                 };
-                content=content.child(col().p_4().gap_1().bg(rgb(0x202624))
-                    .child(hint().child("Current stream"))
-                    .child(text(28.).text_color(rgb(MINT)).child(stream_quality(s))))
+                content=content.child(col().p_4().gap_1().bg(rgb(t.selection()))
+                    .child(t.hint().child("Current stream"))
+                    .child(text(28.).text_color(rgb(style.active)).child(stream_quality(s))))
                     .child(text(20.).child("Change quality in Spotify Connect"))
-                    .child(hint().child(format!("1. Play a song in Spotify on your phone. Open Devices and select {receiver}.")))
-                    .child(hint().child("2. Tap Change quality settings and choose an available level."))
-                    .child(hint().child("This readout updates when Soloist reports a new stream quality."));
+                    .child(t.hint().child(format!("1. Play a song in Spotify on your phone. Open Devices and select {receiver}.")))
+                    .child(t.hint().child("2. Tap Change quality settings and choose an available level."))
+                    .child(t.hint().child("This readout updates when Soloist reports a new stream quality."));
                 "Audio"
             }
             Display => {
@@ -539,10 +925,10 @@ impl Player {
                 content = content
                     .child(
                         text(22.)
-                            .text_color(rgb(MINT))
+                            .text_color(rgb(style.active))
                             .child("●   Spotify connected"),
                     )
-                    .child(hint().child(if self.owned {
+                    .child(t.hint().child(if self.owned {
                         "Phonaris manages this Soloist receiver."
                     } else {
                         "An external Soloist receiver is running. Stop it before changing the key."
@@ -562,27 +948,30 @@ impl Player {
                 "Connection"
             }
             About => {
-                content=content.child(logo()).child(text(22.).child(concat!("Phonaris   ",env!("CARGO_PKG_VERSION"))))
-                    .child(hint().child("A native Hi-Fi interface for Spotify Connect. Built with Rust and GPUI for Apple Silicon macOS and x86-64 Linux."))
+                content=content.child(t.brand()).child(text(22.).child(concat!("Phonaris   ",env!("CARGO_PKG_VERSION"))))
+                    .child(t.hint().child("A native Hi-Fi interface for Spotify Connect. Built with Rust and GPUI for Apple Silicon macOS and x86-64 Linux."))
                     .child(text(22.).mt_3().child("Spotify Soloist"))
-                    .child(hint().child("Spotify’s local receiver handles sign-in, streaming and audio output. Phonaris sends playback commands over a local WebSocket. Soloist requires Spotify Premium."))
+                    .child(t.hint().child("Spotify’s local receiver handles sign-in, streaming and audio output. Phonaris sends playback commands over a local WebSocket. Soloist requires Spotify Premium."))
                     .child(row().child(self.button("Soloist documentation ↗",Choice::Docs,cx)));
                 "About"
             }
             _ => unreachable!(),
         };
-        col()
-            .gap_5()
-            .child(heading().child(title))
-            .child(content)
-            .child(
-                row()
-                    .gap_2()
-                    .child(self.button("←  Back", Choice::Back, cx))
-                    .when(s.is_some(), |d| {
-                        d.child(self.button("Now playing", Choice::Go(Playing), cx))
-                    }),
-            )
+        let heading = t.heading(title, width * 0.82, (width * 0.043).clamp(28., 78.));
+        let footer = row()
+            .child(self.button("←  Back", Choice::Back, cx))
+            .when(s.is_some(), |d| {
+                d.child(self.button("Now playing", Choice::Go(Playing), cx))
+            })
+            .when(t != Contemporary && width > 660., |d| {
+                d.child(div().flex_1()).child(t.brand())
+            });
+        self.deck(
+            col().gap_4().child(heading).child(content),
+            footer,
+            width,
+            height,
+        )
     }
 }
 
@@ -590,7 +979,7 @@ impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let zoom = if matches!(self.page, Playing | Home) {
+        let zoom = if self.page == Playing && self.queue_focus.is_none() {
             1.
         } else {
             (width / 1152.).min(height / 648.).max(1.)
@@ -598,7 +987,8 @@ impl Render for Player {
         window.set_rem_size(px(16. * zoom));
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
-        let root = Theme::Contemporary
+        let root = self
+            .theme
             .base()
             .size_full()
             .relative()
@@ -625,37 +1015,10 @@ impl Render for Player {
                 .base()
                 .size_full()
                 .child(self.playback(s, window, cx)),
-            (_, Welcome) => div()
-                .size_full()
-                .relative()
-                .child(
-                    photo!("welcome")
-                        .absolute()
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                )
-                .child(
-                    col()
-                        .absolute()
-                        .left(px(width * 0.08))
-                        .top(px(height * 0.29))
-                        .gap(px(height * 0.05))
-                        .child(logo().w(px(width * 0.45)).h(px(width * 0.08)))
-                        .child(
-                            text((width * 0.025 / zoom).max(15.))
-                                .child("High fidelity. Low overhead."),
-                        )
-                        .child(
-                            row().child(
-                                self.primary("Get Started", Choice::Go(Appearance), cx)
-                                    .w(px((width * 0.16).max(135.)))
-                                    .h(px((height * 0.08).max(44.))),
-                            ),
-                        ),
-                ),
+            (_, Welcome) => self.welcome(width, height, cx),
             _ => {
                 let content = match (&self.screen, self.page) {
-                    (_, Appearance) => self.appearance(width, cx),
+                    (_, Appearance) => self.appearance(width, height, cx),
                     (Screen::Player(s), Home) => self.home(s, width, height, cx),
                     (Screen::Player(s), _) => self.settings(Some(s), width, window, cx),
                     (Screen::Connect, Settings | About | Audio | Display) => {
@@ -663,44 +1026,14 @@ impl Render for Player {
                     }
                     _ => self.setup(width, height, cx),
                 };
-                div()
-                    .size_full()
-                    .relative()
-                    .child(
-                        photo!("contemporary")
-                            .absolute()
-                            .size_full()
-                            .object_fit(ObjectFit::Fill),
-                    )
-                    .child(
-                        col()
-                            .id("surface")
-                            .track_scroll(&self.scroll)
-                            .relative()
-                            .size_full()
-                            .overflow_y_scroll()
-                            .child(
-                                col()
-                                    .min_h_full()
-                                    .flex_shrink_0()
-                                    .justify_center()
-                                    .px(px(width * 0.055))
-                                    .py_5()
-                                    .gap_3()
-                                    .child(content)
-                                    .when(self.preference_error, |d| {
-                                        d.child(hint().child("Theme could not be saved."))
-                                    })
-                                    .when_some(self.message.clone(), |d, m| {
-                                        d.child(hint().text_color(rgb(MINT)).child(m))
-                                    })
-                                    .when_some(
-                                        self.progress
-                                            .filter(|_| !matches!(self.screen, Screen::Checking)),
-                                        |d, m| d.child(hint().child(m)),
-                                    ),
-                            ),
-                    )
+                div().size_full().child(
+                    col()
+                        .id("surface")
+                        .track_scroll(&self.scroll)
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(content),
+                )
             }
         };
         if self.cursor >= self.choices.borrow().len() {

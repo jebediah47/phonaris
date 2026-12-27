@@ -3,7 +3,7 @@ use crate::{
     display::*,
     theme::{Theme::*, artwork},
 };
-use gpui::{ClickEvent, Div, FontWeight, ObjectFit, StyledImage, relative};
+use gpui::{ClickEvent, Div, FontWeight, ObjectFit, StyledImage, relative, rems};
 use soloist::{DurationMs, PositionMs};
 
 impl Player {
@@ -104,15 +104,16 @@ impl Player {
                             .id(("track", i))
                             .flex()
                             .items_center()
-                            .h(px(48.))
+                            .h(rems(3.))
                             .px_2()
                             .gap_2()
                             .border_2()
-                            .border_color(rgb(if self.keyboard_focus && i == focus {
-                                s.active
+                            .border_color(if self.keyboard_focus && i == focus {
+                                rgb(s.active).into()
                             } else {
-                                s.surface
-                            }))
+                                gpui::transparent_black()
+                            })
+                            .when(playing, |d| d.bg(rgb(self.theme.selection())))
                             .text_color(rgb(if playing { s.active } else { s.text }))
                             .text_sm()
                             .font_weight(if playing {
@@ -128,7 +129,7 @@ impl Player {
                                         player.request(Action::Control(control.clone()), cx)
                                     }))
                             })
-                            .child(div().w(px(52.)).font_family(s.clock).child(format!(
+                            .child(div().w(rems(3.25)).font_family(s.clock).child(format!(
                                 "{} {:02}",
                                 if playing { "▶" } else { "  " },
                                 i + 1
@@ -159,7 +160,7 @@ impl Player {
                             )
                             .child(
                                 div()
-                                    .w(px(54.))
+                                    .w(rems(3.375))
                                     .text_right()
                                     .font_family(s.clock)
                                     .child(time(track.duration_ms.map(DurationMs::into_inner))),
@@ -185,11 +186,19 @@ impl Player {
         let toggle = Self::toggle(state);
         let root = div().size_full().flex().flex_col().justify_center();
         if mini {
+            let root = root.relative().child(
+                self.theme
+                    .panel()
+                    .absolute()
+                    .size_full()
+                    .object_fit(ObjectFit::Fill),
+            );
             if let Some(focus) = self.queue_focus {
                 return root.child(self.queue(state, focus, 1, cx));
             }
             return root.child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .px_3()
