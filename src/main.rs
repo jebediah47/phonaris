@@ -76,6 +76,7 @@ struct Player {
     owned: bool,
     preference_error: bool,
     page: Page,
+    exit_prompt: Option<interface::ExitChoice>,
     settings_return: Page,
     playing_return: Option<PlayingReturn>,
     home_return_focus: Option<HomeFocus>,
@@ -329,6 +330,7 @@ impl Player {
                 });
             }
         } else {
+            self.exit_prompt = None;
             self.media_keys = None;
             self.recent.clear();
             self.playlists.clear();
@@ -452,6 +454,7 @@ fn main() {
                         owned: false,
                         preference_error: false,
                         page: Page::Setup,
+                        exit_prompt: None,
                         settings_return: Page::Setup,
                         playing_return: None,
                         home_return_focus: None,
