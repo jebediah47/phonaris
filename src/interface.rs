@@ -1,6 +1,9 @@
 use super::*;
 use display::display_title;
-use gpui::{Div, FontWeight, ObjectFit, Stateful, StyledImage, relative, rems};
+use gpui::{
+    AnimationExt, Div, FontWeight, ObjectFit, SpringAnimation, SpringConfig, Stateful, StyledImage,
+    relative, rems,
+};
 use theme::{Theme::*, artwork, photo};
 
 mod settings;
@@ -151,7 +154,6 @@ impl Player {
             }
         }
         self.scroll.set_offset(Default::default());
-        self.motion = Default::default();
         self.page = page;
         self.cache_message = None;
         self.queue_focus = None;
@@ -889,6 +891,8 @@ impl Render for Player {
                 Focus::Control(self.cursor)
             }
         });
+        self.motion
+            .route(self.page, self.queue_focus.is_some(), &self.screen);
         self.motion.update(focus, window, cx);
         self.retain_art(cx);
         self.choices.borrow_mut().clear();
@@ -954,10 +958,28 @@ impl Render for Player {
                 0
             };
         }
-        root.child(body).when(
-            self.dim && self.last_input.elapsed().as_secs() >= 600,
-            |d| d.child(div().absolute().inset_0().bg(gpui::rgba(0x000000b0))),
-        )
+        let dimmed = self.dim && self.last_input.elapsed().as_secs() >= 600;
+        let offset = self.motion.offset;
+        root.overflow_hidden()
+            .child(
+                body.when(!self.motion.details_only && offset != 0., |body| {
+                    body.relative()
+                        .top(px(12. * offset))
+                        .opacity(1. - 0.55 * offset.abs())
+                }),
+            )
+            .child(
+                div().absolute().inset_0().with_spring(
+                    "idle-dimmer",
+                    SpringAnimation::new(if dimmed {
+                        SpringConfig::new(100., 20., 1.)
+                    } else {
+                        SpringConfig::new(1600., 80., 1.)
+                    })
+                    .to(dimmed),
+                    |overlay, phase| overlay.bg(gpui::rgba(0x000000b0).opacity(phase.0)),
+                ),
+            )
     }
 }
 

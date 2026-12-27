@@ -27,21 +27,27 @@ impl Player {
         cx: &mut Context<Self>,
     ) -> Div {
         let s = self.theme.style();
-        let start = focus
-            .saturating_sub(rows / 2)
-            .min((state.queue.len() + 1).saturating_sub(rows));
-        div()
+        let position = self.motion.queue_position(
+            |index| {
+                index
+                    .saturating_sub(rows / 2)
+                    .min((state.queue.len() + 1).saturating_sub(rows))
+            },
+            focus,
+        );
+        let start = position.floor() as usize;
+        let list = div()
             .flex()
             .flex_col()
-            .justify_center()
-            .size_full()
+            .relative()
+            .top(rems(-3. * position.fract()))
             .px_2()
             .children(
                 state
                     .tracks()
                     .enumerate()
                     .skip(start)
-                    .take(rows)
+                    .take(rows + usize::from(position.fract() > 0.))
                     .map(|(i, track)| {
                         let playing = i == state.index;
                         div()
@@ -49,6 +55,7 @@ impl Player {
                             .flex()
                             .items_center()
                             .h(rems(3.))
+                            .flex_none()
                             .px_2()
                             .gap_2()
                             .border_2()
@@ -109,6 +116,7 @@ impl Player {
                                     .child(time(track.duration_ms.map(DurationMs::into_inner))),
                             )
                     }),
-            )
+            );
+        div().size_full().overflow_hidden().child(list)
     }
 }

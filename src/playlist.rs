@@ -571,8 +571,19 @@ impl Player {
             };
             view.focused_track = next;
             if let Some(next) = next {
-                view.scroll_handle()
-                    .scroll_to_item(next, ScrollStrategy::Nearest);
+                let list = view.scroll_handle();
+                let state = list.0.borrow();
+                if let Some(size) = state.last_item_size {
+                    let handle = &state.base_handle;
+                    let height = window.rem_size() * 4.5;
+                    let top = height * next;
+                    let bottom = top + height;
+                    let y = handle.offset().y.min(-bottom + size.item.height).max(-top);
+                    self.motion.scroll_to(handle, y, height);
+                } else {
+                    drop(state);
+                    list.scroll_to_item(next, ScrollStrategy::Nearest);
+                }
             } else {
                 self.cursor = if matches!(key, "up" | "left") {
                     count.saturating_sub(1)
@@ -750,7 +761,7 @@ impl Player {
             .map_or("playlist-track", |uri| uri.as_str());
         row()
             .id((gpui::SharedString::from(row_id), item.position))
-            .h(px(72. * zoom))
+            .h(gpui::rems(4.5))
             .w_full()
             .gap_3()
             .px_2()
