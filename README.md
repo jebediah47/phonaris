@@ -8,14 +8,21 @@ Phonaris turns a Mac or Linux computer connected to a TV into a hi-fi receiver f
 
 ## Install
 
-- **Apple Silicon Mac** — Download `Phonaris-arm64.dmg` from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest), open it and drag Phonaris to Applications. Download the new DMG when you want to update. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch.
-- **x86-64 Linux** — Open [Phonaris.flatpakref](https://jebediah47.github.io/phonaris/Phonaris.flatpakref) in a Flatpak-enabled software center or run the command below. Launch Phonaris from the applications menu and get new releases through your Flatpak updater or `flatpak update io.github.jebediah47.Phonaris`. Use a Vulkan-capable driver and a desktop with PulseAudio or PipeWire's PulseAudio support.
+### Apple Silicon Mac
+
+Download `Phonaris-arm64.dmg`, open it and drag Phonaris to Applications. Download the new DMG when you want to update. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch. [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest)
+
+### Linux (x86-64)
+
+Follow the steps for your distribution to install Flatpak and enable Flathub. [Flatpak setup](https://flathub.org/en/setup)
+
+Install Phonaris with the command below or open the install file in a Flatpak-enabled software center. [Phonaris.flatpakref](https://jebediah47.github.io/phonaris/Phonaris.flatpakref)
 
 ```sh
 flatpak install --user --from https://jebediah47.github.io/phonaris/Phonaris.flatpakref
 ```
 
-While the update feed is being set up, download `Phonaris-x86_64.flatpak` from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest) and run `flatpak install --user ./Phonaris-x86_64.flatpak` in the download directory.
+Launch Phonaris from your applications menu. Get new releases through your Flatpak updater or run `flatpak update io.github.jebediah47.Phonaris`. Use a Vulkan-capable driver and a desktop with PulseAudio or PipeWire's PulseAudio support.
 
 Open Phonaris and [connect Spotify](#connect-spotify). The Flatpak keeps its own receiver and settings inside the sandbox. Each installation downloads [Soloist from Spotify](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) separately. Soloist builds expire after 90 days.
 
