@@ -12,7 +12,7 @@ cleanup() {
         kill "$receiver" 2>/dev/null || true
         wait "$receiver" 2>/dev/null || true
     fi
-    rm -f "$state/theme" "$state/tv-mode" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
+    rm -f "$state/theme" "$state/tv-mode" "$state/on-screen-keyboard" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
     if [ -d "$state/covers" ]; then
         rm -f "$state/covers/"*.cover
         rmdir "$state/covers"

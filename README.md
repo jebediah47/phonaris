@@ -49,6 +49,8 @@ Home shows recently played tracks and playlists. Swipe horizontally or move focu
 2. Copy the app’s **Client ID**, press **H** in Phonaris, and choose **Link library → Paste client ID**.
 3. Choose **Sign in with Spotify**. In TV mode, use **Copy sign-in link** and open it in a browser on the computer running Phonaris. Use the same Spotify account you use for playback and approve playlist access and playback control. Relink a library that was authorized before track selection was added.
 
+Choose **Search** inside a playlist to find a track by title, artist or album. Type on your keyboard, or enable **Settings → Display → On-screen keyboard** to select letters with a remote. The on-screen keyboard is off by default. **Done** keeps the results visible, and **Clear search** restores the full list where you left off.
+
 Anyone using this receiver can browse the linked playlists. Spotify limits track access for some playlists, including editorial playlists. **Play playlist** remains available. To start at a track on an external receiver, launch it with the unique device name shown in **Settings → Connection**. Use **Home → Library** or **Settings → Connection → Playlist library** to refresh or unlink the library. Unlink before switching accounts.
 
 </details>

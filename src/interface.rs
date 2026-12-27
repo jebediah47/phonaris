@@ -33,6 +33,7 @@ pub enum Choice {
     Play(Control),
     OpenPlaylist(usize),
     RetryPlaylist,
+    PlaylistSearch(playlist::SearchAction),
     Dashboard,
     PasteClient,
     LinkLibrary,
@@ -41,6 +42,7 @@ pub enum Choice {
     LoadPlaylists(usize),
     ClearCache,
     TvMode,
+    OnScreenKeyboard,
     Fullscreen,
     Compact,
 }
@@ -237,6 +239,7 @@ impl Player {
             }
             Choice::OpenPlaylist(index) => self.open_playlist(index, cx),
             Choice::RetryPlaylist => self.load_playlist(cx),
+            Choice::PlaylistSearch(action) => self.update_playlist_search(action),
             Choice::Queue => {
                 if let Screen::Player(s) = &self.screen {
                     self.show_queue(s.index, cx);
@@ -265,6 +268,11 @@ impl Player {
                 self.tv_mode = !self.tv_mode;
                 self.preference_error = preferences::save_tv_mode(self.tv_mode).is_err();
                 self.ensure_tv_size(window);
+            }
+            Choice::OnScreenKeyboard => {
+                self.on_screen_keyboard = !self.on_screen_keyboard;
+                self.preference_error =
+                    preferences::save_on_screen_keyboard(self.on_screen_keyboard).is_err();
             }
             Choice::Fullscreen => window.toggle_fullscreen(),
             Choice::Compact => {
@@ -373,6 +381,9 @@ impl Player {
         cx.notify();
         let k = &e.keystroke;
         let key = k.key.as_str();
+        if self.page == Playlist && self.handle_playlist_search_key(k, w, cx) {
+            return;
+        }
         if selects(key)
             || matches!(
                 key,
@@ -381,17 +392,21 @@ impl Player {
         {
             self.keyboard_focus = true;
         }
-        if self.keyboard_focus
-            && (key == "space" || selects(key))
-            && matches!(
-                self.choices.borrow().get(self.cursor),
-                Some((Choice::TvMode, _))
-            )
-        {
-            if !e.is_held {
-                self.choose(Choice::TvMode, w, cx);
+        if self.keyboard_focus && (key == "space" || selects(key)) {
+            let toggle = self
+                .choices
+                .borrow()
+                .get(self.cursor)
+                .and_then(|(choice, _)| {
+                    matches!(choice, Choice::TvMode | Choice::OnScreenKeyboard)
+                        .then(|| choice.clone())
+                });
+            if let Some(toggle) = toggle {
+                if !e.is_held {
+                    self.choose(toggle, w, cx);
+                }
+                return;
             }
-            return;
         }
         if key == "v"
             && (k.modifiers.platform || k.modifiers.control)
@@ -1056,6 +1071,15 @@ impl Player {
                 content = content
                     .child(row().child(self.tv_checkbox(cx)))
                     .child(t.hint().child(hint))
+                    .child(row().child(self.button(
+                        if self.on_screen_keyboard {
+                            "On-screen keyboard · On"
+                        } else {
+                            "On-screen keyboard · Off"
+                        },
+                        Choice::OnScreenKeyboard,
+                        cx,
+                    )))
                     .child(
                         row()
                             .flex_wrap()
