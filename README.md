@@ -21,6 +21,8 @@ Phonaris opens in the widescreen TV layout. Use the arrow keys or **Tab** to mov
 
 Open the gear or press **S** for Settings. Display includes full screen and a session-only dimmer. About describes Phonaris and Spotify Soloist.
 
+**Settings → Audio** controls receiver volume and displays the actual stream tier and lossless source bit depth when reported by [Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). To change quality, play a song in Spotify on your phone, open Devices, select Phonaris and tap **Change quality settings**. [Available options depend on the receiving device](https://support.spotify.com/us/article/lossless-audio-quality/). The demo reports Very high for Orbit and Lossless with a 24-bit source for Daybreak.
+
 Resize below 840 × 475 for the desktop player.
 
 Contemporary Hi-Fi is the default. Choose Vintage or Millennium during setup, or press **T** in the player to reopen the same selector. Phonaris stores the choice in `~/.config/phonaris/theme`. Each demo uses its own temporary preference.
