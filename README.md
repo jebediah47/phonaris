@@ -17,9 +17,11 @@ Run `./scripts/demo --setup` to try onboarding with the fake CLI. Choose **Get S
 
 ## TV and desktop controls
 
-Use the arrow keys or **Tab** to move focus, **Enter** or **Select** to choose, and **Esc** or **Backspace** to go back. A mouse click hides the keyboard outline.
+Phonaris opens in the widescreen TV layout. Use the arrow keys or **Tab** to move focus, **Enter** or **Select** to choose, and **Esc** or **Backspace** to go back. A mouse click hides the keyboard outline. Choose the logo or press **H** for Home. Home shows up to five playlists and tracks seen in this connection, without storing listening history on disk. Select a cover to play it. Soloist does not expose your full Spotify library.
 
 Open the gear or press **S** for Settings. Display includes full screen and a session-only dimmer. About describes Phonaris and Spotify Soloist.
+
+Resize below 840 × 475 for the desktop player.
 
 Contemporary Hi-Fi is the default. Choose Vintage or Millennium during setup, or press **T** in the player to reopen the same selector. Phonaris stores the choice in `~/.config/phonaris/theme`. Each demo uses its own temporary preference.
 

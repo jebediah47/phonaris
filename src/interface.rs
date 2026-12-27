@@ -8,6 +8,7 @@ pub enum Page {
     Appearance,
     Setup,
     Playing,
+    Home,
     Settings,
     Display,
     Connection,
@@ -20,6 +21,7 @@ pub enum Choice {
     Back,
     Theme(Theme),
     Request(Action),
+    Queue,
     Docs,
     Dim,
     Play(Control),
@@ -84,6 +86,7 @@ impl Player {
                         }
                         Settings if !connected => Setup,
                         Appearance | Display | Connection | About => Settings,
+                        Playing if window.viewport_size().width >= px(840.) => Home,
                         Welcome => Welcome,
                         _ => Playing,
                     });
@@ -101,6 +104,11 @@ impl Player {
             Choice::Play(c) => {
                 self.navigate(Playing);
                 self.request(Action::Control(c), cx);
+            }
+            Choice::Queue => {
+                if let Screen::Player(s) = &self.screen {
+                    self.show_queue(s.index, cx);
+                }
             }
             Choice::Docs => {
                 cx.open_url("https://developer.spotify.com/personal/documentation/soloist")
@@ -198,6 +206,7 @@ impl Player {
                 "r" => return self.request(Action::Check, cx),
                 "m" => return self.choose(Choice::Compact, w, cx),
                 "s" => return self.navigate(Settings),
+                "h" => return self.navigate(Home),
                 "t" => return self.navigate(Appearance),
                 "q" => {
                     let index = s.index;
@@ -528,7 +537,7 @@ impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let zoom = if self.page == Playing {
+        let zoom = if matches!(self.page, Playing | Home) {
             1.
         } else {
             (width / 1152.).min(height / 648.).max(1.)
@@ -554,6 +563,9 @@ impl Render for Player {
                 p.last_input = std::time::Instant::now();
             }));
         let body = match (&self.screen, self.page) {
+            (Screen::Player(s), Playing) if width >= 840. && height >= 475. => {
+                self.receiver(s, width, height, cx)
+            }
             (Screen::Player(s), Playing) => self
                 .theme
                 .base()
@@ -590,6 +602,7 @@ impl Render for Player {
             _ => {
                 let content = match (&self.screen, self.page) {
                     (_, Appearance) => self.appearance(width, cx),
+                    (Screen::Player(s), Home) => self.home(s, width, height, cx),
                     (Screen::Player(s), _) => self.settings(Some(s), width, window, cx),
                     (Screen::Connect, Settings | About | Display) => {
                         self.settings(None, width, window, cx)
