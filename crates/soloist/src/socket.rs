@@ -386,6 +386,27 @@ mod tests {
     }
 
     #[test]
+    fn prefers_largest_valid_cover_regardless_of_order() {
+        let mut covers = vec![
+            json!({"size":"small","url":"https://i.scdn.co/image/thumb"}),
+            json!({"size":"xlarge","url":"https://i.scdn.co/image/full"}),
+            json!({"size":"large","url":"https://i.scdn.co/image/medium"}),
+            json!({"size":"xlarge","url":"https://example.org/image/bad"}),
+        ];
+        let best = |images: &[Value]| {
+            Track::try_from(json!({"decorations":{"visual_identity":{"cover": images}}}))
+                .expect("track")
+                .cover
+                .expect("cover")
+        };
+        assert_eq!(best(&covers).as_str(), "https://i.scdn.co/image/full");
+        covers.reverse();
+        assert_eq!(best(&covers).as_str(), "https://i.scdn.co/image/full");
+        covers.remove(2);
+        assert_eq!(best(&covers).as_str(), "https://i.scdn.co/image/medium");
+    }
+
+    #[test]
     fn quality_changes_without_a_track_change() {
         let snapshot = |audio: Value| {
             serde_json::from_value::<Snapshot>(json!({"status":"playing","audio_quality":audio}))

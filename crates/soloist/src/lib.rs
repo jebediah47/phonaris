@@ -69,6 +69,25 @@ pub struct Track {
 }
 
 impl CoverUrl {
+    fn best(images: &serde_json::Value) -> Option<Self> {
+        images
+            .as_array()?
+            .iter()
+            .filter_map(|image| {
+                let url = Self::deserialize(&image["url"]).ok()?;
+                let rank = match image["size"].as_str() {
+                    Some("xlarge") => 4,
+                    Some("large") => 3,
+                    Some("default") => 2,
+                    Some("small") => 1,
+                    _ => 0,
+                };
+                Some((rank, url))
+            })
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, url)| url)
+    }
+
     pub async fn download(&self) -> Result<Vec<u8>, Error> {
         run(
             Command::new("curl").args(["-q", "--max-filesize", "4194304", "-fsS", self.as_str()]),
@@ -113,11 +132,9 @@ impl TryFrom<serde_json::Value> for Track {
             .map(ArtistName::into_inner)
             .collect::<Vec<_>>();
         Ok(Self {
-            cover: data["visual_identity"]["cover"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find_map(|image| CoverUrl::deserialize(&image["url"]).ok()),
+            cover: CoverUrl::best(&data["visual_identity"]["cover"]).or_else(|| {
+                CoverUrl::best(&data["parent"]["entity"]["decorations"]["visual_identity"]["cover"])
+            }),
             title: TrackTitle::deserialize(&data["identity"]["name"]).ok(),
             artist: ArtistName::try_new(artists.join(", ")).ok(),
             album: AlbumName::deserialize(
