@@ -4,6 +4,7 @@ mod interface;
 mod library;
 mod playlist;
 mod receiver;
+mod scrollbar;
 mod spotify;
 use interface::{Choice, Page};
 use soloist::{CoverUrl, Track};
@@ -60,6 +61,7 @@ struct Player {
     window_visible: bool,
     scroll: gpui::ScrollHandle,
     playlist_scroll: gpui::ScrollHandle,
+    queue_scroll: gpui::UniformListScrollHandle,
     playlist_view: Option<playlist::PlaylistView>,
     playlist_playback: Option<gpui::Task<()>>,
     receiver_name: Option<preferences::ReceiverName>,
@@ -393,6 +395,7 @@ fn main() {
                     let mut player = Player {
                         scroll,
                         playlist_scroll: Default::default(),
+                        queue_scroll: Default::default(),
                         playlist_view: None,
                         playlist_playback: None,
                         receiver_name,

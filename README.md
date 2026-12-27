@@ -74,6 +74,8 @@ Anyone using this receiver can browse the linked playlists. Spotify limits track
 
 Phonaris opens in a widescreen window. Use the arrow keys or **Tab** to move, **Enter** to select, and **Esc** to go back. In Settings, **Up** and **Down** browse categories, **Right** enters their controls, and **Left** returns to the category list. Turn on **Settings → Display → Full screen** to fill the TV.
 
+Drag the scrollbar or click its track to move through content that overflows. Use **Page Up**, **Page Down**, **Home**, and **End** to scroll vertically with a keyboard.
+
 | Key | Action |
 | --- | --- |
 | **Space** | Play or pause outside Settings, select the focused control in Settings |

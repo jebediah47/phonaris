@@ -4,6 +4,7 @@ use gpui::{
     AnimationExt, Div, FontWeight, ObjectFit, SpringAnimation, SpringConfig, Stateful, StyledImage,
     relative, rems,
 };
+use scrollbar::{PageScroll, scrollbar};
 use theme::{Theme::*, artwork, photo};
 
 mod settings;
@@ -384,7 +385,19 @@ impl Player {
         if selects(key)
             || matches!(
                 key,
-                "tab" | "up" | "down" | "left" | "right" | "q" | "s" | "h" | "t"
+                "tab"
+                    | "up"
+                    | "down"
+                    | "left"
+                    | "right"
+                    | "q"
+                    | "s"
+                    | "h"
+                    | "t"
+                    | "home"
+                    | "end"
+                    | "pageup"
+                    | "pagedown"
             )
         {
             self.keyboard_focus = true;
@@ -401,7 +414,34 @@ impl Player {
             self.choose(Choice::Back, w, cx);
             return;
         }
+        if e.is_held && selects(key) && (self.page == Playlist || self.queue_focus.is_some()) {
+            return;
+        }
         if self.page == Playlist && self.handle_playlist_key(key, w, cx) {
+            return;
+        }
+        if let Some(scroll) = PageScroll::from_key(key) {
+            if let Some(focus) = self.queue_focus
+                && let Screen::Player(state) = &self.screen
+            {
+                let viewport = self
+                    .queue_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .bounds()
+                    .size
+                    .height;
+                let rows = ((viewport / (w.rem_size() * 3.)) as usize).max(1);
+                let focus = if self.motion.keyboard_scrolling() {
+                    focus
+                } else {
+                    self.visible_queue_row(focus, state.queue.len(), w)
+                };
+                self.focus_queue(scroll.index(focus, rows, state.queue.len()), w);
+            } else if !matches!(self.page, Playing | Playlist | Welcome) {
+                scroll.apply(&self.scroll);
+            }
             return;
         }
         if let Settings(section) = self.page
@@ -435,21 +475,32 @@ impl Player {
                     return self.show_queue(index, cx);
                 }
                 "up" | "down" if self.queue_focus.is_some() => {
-                    let i = self.queue_focus.unwrap_or_default();
-                    self.queue_focus = Some(if key == "up" {
+                    let focus = self.queue_focus.unwrap_or_default();
+                    let i = if self.motion.keyboard_scrolling() {
+                        focus
+                    } else {
+                        self.visible_queue_row(focus, s.queue.len(), w)
+                    };
+                    let next = if key == "up" {
                         i.saturating_sub(1)
                     } else {
                         (i + 1).min(s.queue.len())
-                    });
+                    };
+                    self.focus_queue(next, w);
                     return;
                 }
                 key if selects(key) && self.queue_focus.is_some() => {
-                    if let Some(control) = self
-                        .queue_focus
-                        .and_then(|i| s.tracks().nth(i))
-                        .and_then(Track::play)
-                    {
-                        self.choose(Choice::Play(control), w, cx)
+                    let focus = self.queue_focus.unwrap_or_default();
+                    let visible = self.visible_queue_row(focus, s.queue.len(), w);
+                    if visible != focus {
+                        if !self.motion.keyboard_scrolling() {
+                            self.queue_focus = Some(visible);
+                        }
+                        return;
+                    }
+                    let control = s.tracks().nth(focus).and_then(Track::play);
+                    if let Some(control) = control {
+                        self.choose(Choice::Play(control), w, cx);
                     }
                     return;
                 }
@@ -977,15 +1028,23 @@ impl Render for Player {
                     (Screen::Player(_), Library) => self.library_page(width, height, cx),
                     _ => self.setup(width, height, cx),
                 };
-                div().size_full().child(
-                    col()
-                        .id("surface")
-                        .track_scroll(&self.scroll)
-                        .size_full()
-                        .overflow_y_scroll()
-                        .when(self.page == Home, |d| d.restrict_scroll_to_axis())
-                        .child(content),
-                )
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        col()
+                            .id("surface")
+                            .track_scroll(&self.scroll)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .when(self.page == Home, |d| d.restrict_scroll_to_axis())
+                            .child(content),
+                    )
+                    .child(scrollbar(
+                        "page-scrollbar",
+                        &self.scroll,
+                        rgb(self.theme.style().text),
+                    ))
             }
         };
         for view in [&self.title_scroll, &self.subtitle_scroll] {

@@ -282,7 +282,7 @@ impl Player {
             .child(bg.absolute().size_full().object_fit(ObjectFit::Fill));
         let index = format!("{:02}  /  {:02}", s.index + 1, s.queue.len() + 1);
         let name = self.message.clone().unwrap_or_else(|| title(&s.track));
-        if let Some(focus) = self.queue_focus {
+        if self.queue_focus.is_some() {
             let zoom = (w / 1152.).min(h / 648.).max(1.);
             let available = if t == Contemporary {
                 h - 100. * zoom
@@ -312,7 +312,7 @@ impl Player {
                 .child(
                     div()
                         .h(px(count.min(s.queue.len() + 1) as f32 * row_height))
-                        .child(self.queue(s, focus, count, cx)),
+                        .child(self.queue(s, cx)),
                 );
             let album_art = col()
                 .items_center()

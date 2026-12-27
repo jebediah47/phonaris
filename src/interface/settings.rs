@@ -226,36 +226,46 @@ impl Player {
                     .gap_6()
                     .child(menu)
                     .child(
-                        col()
-                            .id("settings-details")
+                        div()
+                            .relative()
                             .when(self.motion.details_only, |pane| {
                                 let offset = self.motion.offset.abs();
-                                pane.relative()
-                                    .left(px(10. * offset))
-                                    .opacity(1. - 0.55 * offset)
+                                pane.left(px(10. * offset)).opacity(1. - 0.55 * offset)
                             })
-                            .track_scroll(&self.scroll)
-                            .overflow_y_scroll()
                             .h_full()
                             .flex_1()
                             .min_w_0()
-                            .border_l_1()
-                            .border_color(rgb(t.divider()))
-                            .pl_6()
-                            .pr_2()
-                            .gap_2()
                             .child(
-                                text(25.)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(section.label()),
+                                col()
+                                    .id("settings-details")
+                                    .track_scroll(&self.scroll)
+                                    .overflow_y_scroll()
+                                    .size_full()
+                                    .border_l_1()
+                                    .border_color(rgb(t.divider()))
+                                    .pl_6()
+                                    .pr_3()
+                                    .gap_2()
+                                    .child(
+                                        text(25.)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(section.label()),
+                                    )
+                                    .child(details)
+                                    .when(self.preference_error, |d| {
+                                        d.child(t.hint().child("Settings could not be saved."))
+                                    })
+                                    .when_some(self.message.clone(), |d, message| {
+                                        d.child(
+                                            t.hint().text_color(rgb(style.active)).child(message),
+                                        )
+                                    }),
                             )
-                            .child(details)
-                            .when(self.preference_error, |d| {
-                                d.child(t.hint().child("Settings could not be saved."))
-                            })
-                            .when_some(self.message.clone(), |d, message| {
-                                d.child(t.hint().text_color(rgb(style.active)).child(message))
-                            }),
+                            .child(scrollbar(
+                                "settings-scrollbar",
+                                &self.scroll,
+                                rgb(style.text),
+                            )),
                     ),
             )
     }

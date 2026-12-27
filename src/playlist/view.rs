@@ -3,6 +3,7 @@ use gpui::{
     Animation, AnimationExt, ObjectFit, StyledImage, TimedTransformation, Transformation,
     linear_color_stop, linear_gradient, point, rems, svg,
 };
+use scrollbar::{GUTTER, scrollbar};
 use theme::Theme::{Contemporary, Millennium, Vintage};
 
 const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M15 15L21 21"/></svg>"#;
@@ -95,6 +96,7 @@ impl Player {
             .and_then(artwork_tint)
             .unwrap_or(rgb(style.active));
         let owner = cx.weak_entity();
+        let searching = view.search.editing || view.search.active();
         let list_id = if view.search.active() {
             "playlist-search-results"
         } else {
@@ -114,6 +116,7 @@ impl Player {
                 .collect()
         })
         .track_scroll(view.scroll_handle())
+        .when(!searching, |d| d.pr(px(GUTTER)))
         .size_full();
         let status = view.playback_error.or(tracks.error).or_else(|| {
             if self.playlist_playback.is_some() {
@@ -178,7 +181,18 @@ impl Player {
                 |d| d.child(text(16.).mt_4().child("No tracks match your search.")),
             )
             .when(len != 0, |d| {
-                d.child(div().flex_1().min_h_0().overflow_hidden().child(list))
+                let handle = &view.scroll_handle().0.borrow().base_handle;
+                d.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(list)
+                        .when(!searching, |d| {
+                            d.child(scrollbar(list_id, handle, rgb(style.text)))
+                        }),
+                )
             });
         theme
             .base()
