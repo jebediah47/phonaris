@@ -63,6 +63,7 @@ pub struct Track {
     pub title: Option<TrackTitle>,
     pub artist: Option<ArtistName>,
     pub album: Option<AlbumName>,
+    pub album_uri: Option<SpotifyUri>,
     pub duration_ms: Option<DurationMs>,
     pub cover: Option<CoverUrl>,
     thumbnail: Option<CoverUrl>,
@@ -163,6 +164,9 @@ impl TryFrom<serde_json::Value> for Track {
                 .last(),
             title: TrackTitle::deserialize(&data["identity"]["name"]).ok(),
             artist: ArtistName::try_new(artists.join(", ")).ok(),
+            album_uri: SpotifyUri::deserialize(&data["parent"]["entity"]["uri"])
+                .ok()
+                .filter(|uri| uri.starts_with("spotify:album:")),
             album: AlbumName::deserialize(
                 &data["parent"]["entity"]["decorations"]["identity"]["name"],
             )
@@ -179,6 +183,7 @@ pub struct Playback {
     pub status: PlaybackStatus,
     pub track: Track,
     pub playlist: Option<Track>,
+    pub album_context: Option<SpotifyUri>,
     pub quality: Quality,
     pub source_bit_depth: Option<SourceBitDepth>,
     pub position_ms: Option<PositionMs>,

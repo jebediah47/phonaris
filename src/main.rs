@@ -251,6 +251,7 @@ impl Player {
                     .update(cx, |player, cx| {
                         let entering = !matches!(player.screen, Screen::Player(_));
                         player.apply_update(requested, owned, result, cx);
+                        player.update_now_playing(cx);
                         if entering && matches!(player.screen, Screen::Player(_)) {
                             player.library.fetch(0, None, cx);
                         }

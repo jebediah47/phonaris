@@ -280,7 +280,11 @@ impl Player {
             .relative()
             .size_full()
             .child(bg.absolute().size_full().object_fit(ObjectFit::Fill));
-        let index = format!("{:02}  /  {:02}", s.index + 1, s.queue.len() + 1);
+        let position = self.library.now.position;
+        let index = position.map_or_else(
+            || "—".to_owned(),
+            |(index, total)| format!("{:02}  /  {total:02}", index + 1),
+        );
         let name = self.message.clone().unwrap_or_else(|| title(&s.track));
         if self.queue_focus.is_some() {
             let zoom = (w / 1152.).min(h / 648.).max(1.);
@@ -515,9 +519,11 @@ impl Player {
                                         .child(t.label("Elapsed"))
                                         .child(clock(&time(elapsed(s)), 2.45 * u)),
                                 )
-                                .when(
-                                    s.status != PlaybackStatus::Idle && s.track.uri().is_some(),
-                                    |d| d.child(self.music_calendar(s, u)),
+                                .when_some(
+                                    position.filter(|_| s.status != PlaybackStatus::Idle),
+                                    |d, (index, total)| {
+                                        d.child(self.music_calendar(index, total, u))
+                                    },
                                 ),
                         ),
                 )
@@ -545,8 +551,8 @@ impl Player {
         )
     }
 
-    fn music_calendar(&self, state: &Playback, scale: f32) -> Div {
-        let bank = calendar_bank(state.index, state.queue.len() + 1);
+    fn music_calendar(&self, playing: usize, total: usize, scale: f32) -> Div {
+        let bank = calendar_bank(playing, total);
         let width = px((35. * scale).max(20.));
         let height = px((27. * scale).max(20.));
         let gutter = px((4. * scale).max(2.));
@@ -559,8 +565,8 @@ impl Player {
                     .gap(gutter)
                     .children(
                         (start..(start + CALENDAR_COLUMNS).min(bank.end)).map(|index| {
-                            let current = index == state.index;
-                            let played = index < state.index;
+                            let current = index == playing;
+                            let played = index < playing;
                             row()
                                 .justify_center()
                                 .w(width)

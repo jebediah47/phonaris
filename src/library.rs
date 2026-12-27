@@ -1,4 +1,5 @@
 use super::*;
+mod playback;
 use playlist::cache::Cache;
 use spotify::{Login, Playlists, Tokens};
 
@@ -39,6 +40,8 @@ pub async fn access(
 
 #[derive(Default)]
 pub struct Library {
+    pub(crate) now: playback::NowPlaying,
+    pub(crate) started: Option<spotify::TrackOrder>,
     pub playlists: Option<Playlists>,
     pub(crate) liked_songs: playlist::PlaylistTracks,
     pub(crate) track_cache: Option<Arc<Cache>>,
@@ -152,6 +155,8 @@ impl Library {
             return;
         }
         self.linked = false;
+        self.now = Default::default();
+        self.started = None;
         self.liked_songs = Default::default();
         let track_cache = self.track_cache.clone();
         self.busy = Some(cx.spawn(async move |this, cx| {
@@ -201,7 +206,7 @@ impl Library {
         let signing_in = login.is_some();
         let cached = self
             .access
-            .take()
+            .clone()
             .filter(|t| t.expires > std::time::Instant::now());
         self.busy = Some(cx.spawn(async move |this, cx| {
             let result = async {
@@ -226,6 +231,8 @@ impl Library {
                         p.close_library_playlist();
                         p.library.linked = true;
                         p.library.liked_songs = Default::default();
+                        p.library.started = None;
+                        p.library.now = Default::default();
                         p.library.track_cache = track_cache;
                     })
                     .map_err(|_| KEYCHAIN)?;
@@ -237,6 +244,8 @@ impl Library {
                 this.update(cx, |p, cx| {
                     p.library.access = Some(tokens.clone());
                     if offset == 0 {
+                        p.library.now = Default::default();
+                        p.update_now_playing(cx);
                         p.prefetch_liked_songs(cx);
                     }
                 })
@@ -251,6 +260,8 @@ impl Library {
                     p.close_library_playlist();
                     p.library.linked = false;
                     p.library.liked_songs = Default::default();
+                    p.library.started = None;
+                    p.library.now = Default::default();
                     cx.notify();
                     p.library.track_cache.take()
                 }) {

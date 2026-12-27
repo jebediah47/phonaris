@@ -56,6 +56,7 @@ pub struct PlaylistView {
 pub(crate) struct PlaylistTracks {
     items: Arc<Vec<PlaylistItem>>,
     total_ms: Option<u64>,
+    total: Option<usize>,
     next: Option<usize>,
     loading: Option<gpui::Task<()>>,
     error: Option<&'static str>,
@@ -69,6 +70,7 @@ impl Default for PlaylistTracks {
         Self {
             items: Arc::default(),
             total_ms: None,
+            total: None,
             next: Some(0),
             loading: None,
             error: None,
@@ -346,14 +348,17 @@ impl Player {
                 };
                 let mut refreshed = Vec::new();
                 loop {
-                    let (mut items, next) = match (&tokens, &playlist) {
+                    let (mut items, next, total) = match (&tokens, &playlist) {
                         (Some(tokens), Some(playlist)) => {
                             spotify::playlist_items(&tokens.access, playlist, offset).await?
                         }
                         (Some(tokens), None) => {
                             spotify::liked_items(&tokens.access, offset).await?
                         }
-                        (None, _) => spotify::demo_items(offset),
+                        (None, _) => {
+                            let (items, next) = spotify::demo_items(offset);
+                            (items, next, None)
+                        }
                     };
                     let page_offset = if refreshing {
                         refreshed.append(&mut items);
@@ -396,6 +401,7 @@ impl Player {
                             };
                             let visible = search.is_some();
                             tracks.store_page(page_offset, items, next, search);
+                            tracks.total = total;
                             if visible {
                                 cx.notify();
                             }
@@ -512,6 +518,37 @@ impl Player {
                 first
             }
         };
+        let tracks = view.tracks(&self.library);
+        let total = if tracks.next.is_none() || tracks.cached_complete == Some(true) {
+            Some(tracks.items.len())
+        } else {
+            tracks.total
+        };
+        let order = total.map(|total| {
+            let (source, selected) = match start {
+                PlaybackStart::Item { position, .. } => (playlist.clone(), Some(position)),
+                PlaybackStart::Queue(_) => (None, None),
+            };
+            let uris = tracks
+                .items
+                .iter()
+                .map(|item| {
+                    let uri = item.uri.as_ref()?;
+                    if let PlaybackStart::Queue(queue) = &start
+                        && !queue.contains(uri)
+                    {
+                        return None;
+                    }
+                    Some(uri.clone())
+                })
+                .collect();
+            spotify::TrackOrder {
+                source,
+                uris,
+                total: Some(total),
+                selected,
+            }
+        });
         if std::env::var_os("PHONARIS_DEMO").is_some() {
             let control = Control::QueueItem(first.clone());
             self.navigate(Page::Playing);
@@ -565,6 +602,8 @@ impl Player {
                 {
                     match result {
                         Ok(()) => {
+                            p.library.started = order;
+                            p.update_now_playing(cx);
                             p.navigate(Page::Playing);
                             p.request(Action::Check, cx);
                         }
