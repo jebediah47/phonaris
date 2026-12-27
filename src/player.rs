@@ -218,13 +218,7 @@ impl Player {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(if self.theme == Millennium { 17. } else { 16. }))
-                                    .child(title.to_owned()),
-                            )
+                            .child(self.playback_title(state, title, MetadataSize::Mini, cx))
                             .child(
                                 div()
                                     .font_family(s.clock)
@@ -276,126 +270,113 @@ impl Player {
                 })
         });
         let track_number = format!("{:02} / {:02}", index + 1, state.queue.len() + 1);
+        let body_inset = 28.;
+        let cover_side = 52.;
+        let body_gap = 16.;
+        let clock_unit = if width < 650. { 0.68 } else { 1. };
+        let clock_width = 195. * clock_unit;
         let counter = || {
             div()
                 .font_family(s.clock)
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(if vintage { 18. } else { 16. }))
         };
-        let body = div()
-            .h(px(height))
-            .px(px(28.))
-            .pt(px(if vintage { 15. } else { 21. }))
-            .when(digital, |d| {
-                d.child(
+        let body = if let Some(focus) = self.queue_focus {
+            self.theme
+                .base()
+                .h(px(height))
+                .child(self.queue(state, focus, 3, cx))
+        } else {
+            div()
+                .relative()
+                .h(px(height))
+                .px(px(body_inset))
+                .pt(px(if vintage { 15. } else { 21. }))
+                .when(digital, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_color(rgb(s.active))
+                            .child(self.theme.label(&format!("Track   {track_number}")))
+                            .child(self.theme.label("Elapsed").w(px(clock_width))),
+                    )
+                })
+                .child(
                     div()
                         .flex()
+                        .items_start()
                         .justify_between()
-                        .text_color(rgb(s.active))
-                        .child(self.theme.label(&format!("Track   {track_number}")))
-                        .child(self.theme.label("Elapsed").w(px(if width < 650. {
-                            134.
-                        } else {
-                            196.
-                        }))),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_4()
-                    .child(self.cover(state.track.cover.as_ref(), 52., cx.weak_entity()))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(display_title(
-                                self.theme,
-                                title,
-                                width - if width < 650. { 300. } else { 368. },
-                                1.,
-                            ))
-                            .child(
+                        .gap(px(body_gap))
+                        .child(self.cover(state.track.cover.as_ref(), cover_side, cx.weak_entity()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(self.playback_title(state, title, MetadataSize::Desktop, cx))
+                                .child(self.playback_subtitle(state, MetadataSize::Desktop, cx)),
+                        )
+                        .when(digital, |d| {
+                            d.child(
+                                clock(&time(elapsed), clock_unit)
+                                    .w(px(clock_width))
+                                    .flex_shrink_0(),
+                            )
+                        })
+                        .when(vintage, |d| {
+                            d.child(
                                 div()
                                     .flex()
-                                    .gap_2()
-                                    .line_height(px(24.))
-                                    .text_color(rgb(s.secondary))
-                                    .text_size(px(if digital { 17. } else { 16. }))
+                                    .gap_8()
+                                    .pt_2()
                                     .child(
-                                        div().truncate().flex_shrink_0().max_w_full().child(
-                                            state
-                                                .track
-                                                .artist
-                                                .as_ref()
-                                                .map(|name| name.as_str())
-                                                .unwrap_or(state.status.as_str())
-                                                .to_owned(),
-                                        ),
+                                        div()
+                                            .child(self.theme.label("Track"))
+                                            .child(counter().child(track_number.clone())),
                                     )
-                                    .when_some(state.track.album.clone(), |d, a| {
-                                        d.child(div().truncate().child(format!("/  {a}")))
-                                    }),
-                            ),
-                    )
-                    .when(digital, |d| {
-                        d.child(clock(&time(elapsed), if width < 650. { 0.68 } else { 1. }))
-                    })
-                    .when(vintage, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .gap_8()
-                                .pt_2()
-                                .child(
-                                    div()
-                                        .child(self.theme.label("Track"))
-                                        .child(counter().child(track_number.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .child(self.theme.label("Elapsed"))
-                                        .child(counter().child(time(elapsed))),
-                                ),
-                        )
-                    })
-                    .when(self.theme == Contemporary, |d| {
-                        d.child(counter().mt_2().child(track_number))
-                    }),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(28.))
-                    .right(px(28.))
-                    .top(px(if vintage {
-                        95.
-                    } else if digital {
-                        130.
-                    } else {
-                        103.
-                    }))
-                    .children(scale),
-            )
-            .when(!vintage, |d| {
-                d.child(
-                    counter()
+                                    .child(
+                                        div()
+                                            .child(self.theme.label("Elapsed"))
+                                            .child(counter().child(time(elapsed))),
+                                    ),
+                            )
+                        })
+                        .when(self.theme == Contemporary, |d| {
+                            d.child(counter().mt_2().child(track_number))
+                        }),
+                )
+                .child(
+                    div()
                         .absolute()
                         .left(px(28.))
                         .right(px(28.))
-                        .top(px(if digital { 138. } else { 149. }))
-                        .flex()
-                        .justify_between()
-                        .child(div().text_color(rgb(s.active)).child(if digital {
-                            String::new()
+                        .top(px(if vintage {
+                            95.
+                        } else if digital {
+                            130.
                         } else {
-                            time(elapsed)
+                            103.
                         }))
-                        .child(div().text_color(rgb(s.secondary)).child(time(duration))),
+                        .children(scale),
                 )
-            });
+                .when(!vintage, |d| {
+                    d.child(
+                        counter()
+                            .absolute()
+                            .left(px(28.))
+                            .right(px(28.))
+                            .top(px(if digital { 138. } else { 149. }))
+                            .flex()
+                            .justify_between()
+                            .child(div().text_color(rgb(s.active)).child(if digital {
+                                String::new()
+                            } else {
+                                time(elapsed)
+                            }))
+                            .child(div().text_color(rgb(s.secondary)).child(time(duration))),
+                    )
+                })
+        };
         let footer = div()
             .h(px(264. - height))
             .mx(px(28.))
@@ -489,14 +470,7 @@ impl Player {
                             .object_fit(ObjectFit::Fill),
                     )
                 })
-                .child(if let Some(focus) = self.queue_focus {
-                    self.theme
-                        .base()
-                        .h(px(height))
-                        .child(self.queue(state, focus, 3, cx))
-                } else {
-                    body.relative()
-                })
+                .child(body)
                 .child(footer.relative()),
         )
     }

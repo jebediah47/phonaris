@@ -1253,6 +1253,9 @@ impl Render for Player {
         self.retain_art(cx);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
+        for view in [&self.title_scroll, &self.subtitle_scroll] {
+            view.update(cx, |marquee, _| marquee.mounted = false);
+        }
         let root = self
             .theme
             .base()
@@ -1304,6 +1307,13 @@ impl Render for Player {
                 )
             }
         };
+        for view in [&self.title_scroll, &self.subtitle_scroll] {
+            view.update(cx, |marquee, _| {
+                if !marquee.mounted {
+                    marquee.hide();
+                }
+            });
+        }
         if self.cursor >= self.choices.borrow().len() {
             self.cursor = 0;
         }

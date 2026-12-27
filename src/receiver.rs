@@ -1,5 +1,5 @@
 use super::*;
-use display::{clock, display_title, time};
+use display::{MetadataSize, clock, time};
 use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
@@ -26,13 +26,6 @@ fn artist(t: &Track) -> String {
         .map(ToString::to_string)
         .unwrap_or_default()
 }
-fn album(t: &Track) -> String {
-    t.album
-        .as_ref()
-        .map(ToString::to_string)
-        .unwrap_or_default()
-}
-
 fn cover_visible(
     tile: Bounds<gpui::Pixels>,
     mask: Bounds<gpui::Pixels>,
@@ -201,21 +194,6 @@ impl Player {
             .child(bg.absolute().size_full().object_fit(ObjectFit::Fill));
         let index = format!("{:02}  /  {:02}", s.index + 1, s.queue.len() + 1);
         let name = self.message.clone().unwrap_or_else(|| title(&s.track));
-        let info = row()
-            .gap_4()
-            .w_full()
-            .child(
-                text((38. * u).max(16.))
-                    .truncate()
-                    .max_w_full()
-                    .flex_shrink_0()
-                    .child(artist(&s.track)),
-            )
-            .child(
-                text((36. * u).max(15.))
-                    .truncate()
-                    .child(format!("/    {}", album(&s.track))),
-            );
         if let Some(focus) = self.queue_focus {
             let zoom = (w / 1152.).min(h / 648.).max(1.);
             let available = if t == Contemporary {
@@ -296,6 +274,8 @@ impl Player {
                 .child(self.keys(s, unit * 0.82, cx));
             return self.deck(body, footer, w, h);
         }
+        let name = self.playback_title(s, &name, MetadataSize::Tv(u), cx);
+        let info = self.playback_subtitle(s, MetadataSize::Tv(u), cx);
         let queue = self.target(Choice::Queue, cx).px_2().child(
             t.label("☰   Queue")
                 .text_size(px((27. * u).max(14.)))
@@ -331,14 +311,8 @@ impl Player {
                                             .text_color(rgb(0x96d9bd))
                                             .child(index),
                                     )
-                                    .child(text(124. * u).truncate().child(name))
-                                    .child(text(51. * u).truncate().child(artist(&s.track)))
-                                    .child(
-                                        text(39. * u)
-                                            .truncate()
-                                            .text_color(rgb(0xb7c0bd))
-                                            .child(album(&s.track)),
-                                    ),
+                                    .child(name)
+                                    .child(info),
                             )
                             .child(
                                 row()
@@ -410,15 +384,9 @@ impl Player {
                             row()
                                 .gap_6()
                                 .children(home)
-                                .child(t.label("Stereo Receiver    |    PA-76")),
+                                .child(t.label("Stereo Receiver")),
                         )
-                        .child(
-                            text(135. * u)
-                                .font_family("Fraunces")
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(name),
-                        )
+                        .child(name)
                         .child(info),
                 )
                 .child(
@@ -439,21 +407,19 @@ impl Player {
                     cx.weak_entity(),
                 ))
         } else {
+            let cover_side = (h * 0.48).min(w * 0.29);
+            let gap = 82. * u;
             row()
                 .h(relative(0.6))
-                .gap(px(82. * u))
-                .child(self.cover(
-                    s.track.cover.as_ref(),
-                    (h * 0.48).min(w * 0.29),
-                    cx.weak_entity(),
-                ))
+                .gap(px(gap))
+                .child(self.cover(s.track.cover.as_ref(), cover_side, cx.weak_entity()))
                 .child(
                     col()
                         .flex_1()
                         .min_w_0()
                         .gap(px(26. * u))
                         .child(t.label(&format!("Track   {index}")))
-                        .child(display_title(t, &name, w * 0.53, 3.55 * u))
+                        .child(name)
                         .child(info)
                         .child(
                             row()

@@ -3809,6 +3809,7 @@ dependencies = [
  "soloist",
  "tempfile",
  "unicase",
+ "unicode-segmentation",
  "url",
 ]
 
