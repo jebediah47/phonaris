@@ -1,5 +1,4 @@
 use super::*;
-use gpui::{AnimationExt, SpringAnimation, SpringConfig};
 use soloist::{Quality, Volume};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -223,6 +222,12 @@ impl Player {
                     .child(
                         col()
                             .id("settings-details")
+                            .when(self.motion.details_only, |pane| {
+                                let offset = self.motion.offset.abs();
+                                pane.relative()
+                                    .left(px(10. * offset))
+                                    .opacity(1. - 0.55 * offset)
+                            })
                             .track_scroll(&self.scroll)
                             .overflow_y_scroll()
                             .h_full()
