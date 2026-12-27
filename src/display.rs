@@ -122,14 +122,13 @@ pub fn scale(theme: Theme, width: f32, duration: Option<u64>, progress: Option<f
     ruler
 }
 
-pub fn clock(value: &str, width: f32) -> Div {
+pub fn clock(value: &str, unit: f32) -> Div {
     if value.len() != 5 {
         return div()
             .font_family("M PLUS 1 Code")
             .text_2xl()
             .child(value.to_owned());
     }
-    let unit = if width < 650. { 0.68 } else { 1. };
     div()
         .flex()
         .gap(px(12. * unit))
@@ -232,19 +231,19 @@ fn glyph(ch: char) -> Option<[u8; 5]> {
         ][index],
     )
 }
-pub fn display_title(theme: Theme, title: &str, width: f32) -> Div {
+pub fn display_title(theme: Theme, title: &str, available: f32, unit: f32) -> Div {
     let base = div()
         .font_family(theme.style().title)
         .truncate()
-        .line_height(px(40.));
+        .line_height(px(40. * unit));
     if theme == Millennium && title.is_ascii() && title.chars().all(|c| glyph(c).is_some()) {
-        let limit = ((width - if width < 650. { 232. } else { 300. }) / 24.) as usize;
+        let limit = (available / (24. * unit)) as usize;
         let mut text = title.to_ascii_uppercase();
         if text.len() > limit {
             text.truncate(limit.saturating_sub(1));
             text.push('…');
         }
-        return div().relative().h(px(40.)).children(
+        return div().relative().h(px(40. * unit)).children(
             text.chars()
                 .filter_map(glyph)
                 .enumerate()
@@ -253,9 +252,9 @@ pub fn display_title(theme: Theme, title: &str, width: f32) -> Div {
                         (0..7).filter(move |y| bits & (1 << y) != 0).map(move |y| {
                             div()
                                 .absolute()
-                                .left(px((i * 24 + x * 4) as f32))
-                                .top(px(6. + y as f32 * 4.))
-                                .size(px(3.6))
+                                .left(px((i * 24 + x * 4) as f32 * unit))
+                                .top(px((6. + y as f32 * 4.) * unit))
+                                .size(px(3.6 * unit))
                                 .bg(rgb(0xc1e8ff))
                         })
                     })
@@ -265,7 +264,7 @@ pub fn display_title(theme: Theme, title: &str, width: f32) -> Div {
     base.text_size(px(match theme {
         Contemporary => 32.,
         Vintage => 34.,
-        Millennium => 23.,
+        Millennium => 23. * unit,
     }))
     .font_weight(if theme == Vintage {
         FontWeight::SEMIBOLD

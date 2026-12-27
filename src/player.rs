@@ -285,7 +285,12 @@ impl Player {
                         div()
                             .min_w_0()
                             .flex_1()
-                            .child(display_title(self.theme, title, width))
+                            .child(display_title(
+                                self.theme,
+                                title,
+                                width - if width < 650. { 232. } else { 300. },
+                                1.,
+                            ))
                             .child(
                                 div()
                                     .flex()
@@ -309,7 +314,9 @@ impl Player {
                                     }),
                             ),
                     )
-                    .when(digital, |d| d.child(clock(&time(elapsed), width)))
+                    .when(digital, |d| {
+                        d.child(clock(&time(elapsed), if width < 650. { 0.68 } else { 1. }))
+                    })
                     .when(vintage, |d| {
                         d.child(
                             div()
