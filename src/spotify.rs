@@ -345,15 +345,16 @@ pub async fn playlist_items(
     access: &str,
     playlist: &SpotifyUri,
     offset: usize,
-) -> Result<(Vec<PlaylistItem>, Option<usize>)> {
+) -> Result<(Vec<PlaylistItem>, Option<usize>, Option<usize>)> {
     let data = request_playlist_items(access, playlist, offset, TRACK_LIMIT).await?;
-    playlist_items_page(&data, offset)
+    let (items, next) = playlist_items_page(&data, offset)?;
+    Ok((items, next, page_total(&data)))
 }
 
 pub async fn liked_items(
     access: &str,
     offset: usize,
-) -> Result<(Vec<PlaylistItem>, Option<usize>)> {
+) -> Result<(Vec<PlaylistItem>, Option<usize>, Option<usize>)> {
     let endpoint =
         format!("https://api.spotify.com/v1/me/tracks?limit={TRACK_LIMIT}&offset={offset}");
     let data = request(
@@ -369,7 +370,8 @@ pub async fn liked_items(
             error
         }
     })?;
-    playlist_items_page(&data, offset)
+    let (items, next) = playlist_items_page(&data, offset)?;
+    Ok((items, next, page_total(&data)))
 }
 
 async fn request_playlist_items(
@@ -397,6 +399,82 @@ async fn request_playlist_items(
             error
         }
     })
+}
+
+#[derive(Default)]
+pub(crate) struct TrackOrder {
+    pub source: Option<SpotifyUri>,
+    pub uris: Vec<Option<SpotifyUri>>,
+    pub total: Option<usize>,
+    pub selected: Option<usize>,
+}
+
+impl TrackOrder {
+    pub fn complete(&self) -> bool {
+        self.total.is_some_and(|total| self.uris.len() >= total)
+    }
+
+    pub fn position(&self, track: Option<&SpotifyUri>) -> Option<(usize, usize)> {
+        let track = track?;
+        let index = self
+            .selected
+            .filter(|&index| self.uris.get(index).and_then(Option::as_ref) == Some(track))
+            .or_else(|| self.uris.iter().position(|uri| uri.as_ref() == Some(track)))?;
+        let total = self.total?;
+        (index < total).then_some((index, total))
+    }
+}
+
+pub async fn source_page(
+    access: &str,
+    source: &SpotifyUri,
+    offset: usize,
+) -> Result<(Vec<Option<SpotifyUri>>, usize)> {
+    let album = source.strip_prefix("spotify:album:");
+    let data = if let Some(id) = album {
+        if !id.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(INVALID);
+        }
+        request(
+            &format!(
+                "https://api.spotify.com/v1/albums/{id}/tracks?limit={TRACK_LIMIT}&offset={offset}"
+            ),
+            "--header",
+            &format!("Authorization: Bearer {access}"),
+        )
+        .await?
+    } else {
+        request_playlist_items(access, source, offset, TRACK_LIMIT).await?
+    };
+    source_items(&data, album.is_some(), offset)
+}
+
+fn page_total(data: &Value) -> Option<usize> {
+    usize::try_from(data["total"].as_u64()?).ok()
+}
+
+fn source_items(
+    data: &Value,
+    album: bool,
+    offset: usize,
+) -> Result<(Vec<Option<SpotifyUri>>, usize)> {
+    let total = page_total(data).ok_or(INVALID)?;
+    let rows = data["items"].as_array().ok_or(INVALID)?;
+    if rows.is_empty() || offset + rows.len() > total {
+        return Err(INVALID);
+    }
+    let uris = rows
+        .iter()
+        .map(|row| {
+            let track = if album {
+                row
+            } else {
+                row.get("item").or_else(|| row.get("track"))?
+            };
+            SpotifyUri::try_new(track["uri"].as_str()?).ok()
+        })
+        .collect();
+    Ok((uris, total))
 }
 
 fn active_device_id<'a>(data: &'a Value, name: &str) -> Option<&'a str> {
@@ -565,6 +643,30 @@ pub fn demo(offset: usize) -> Playlists {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_position_keeps_missing_rows_and_counts_beyond_the_loaded_page() {
+        let track = SpotifyUri::try_new("spotify:track:demo").expect("track");
+        for (album, row) in [
+            (true, serde_json::json!({"uri":track})),
+            (false, serde_json::json!({"item":{"uri":track}})),
+        ] {
+            let data = serde_json::json!({"total":128, "items":[null, row]});
+            let (page, total) = source_items(&data, album, 14).expect("page");
+            let mut order = TrackOrder {
+                uris: vec![None; 14],
+                total: Some(total),
+                ..Default::default()
+            };
+            order.uris.extend(page);
+            assert_eq!(order.position(Some(&track)), Some((15, 128)));
+            assert!(!order.complete());
+            order.uris.push(Some(track.clone()));
+            order.selected = Some(16);
+            assert_eq!(order.position(Some(&track)), Some((16, 128)));
+            assert_eq!(order.position(None), None);
+        }
+    }
 
     #[test]
     fn playlist_items_keep_missing_entries_and_original_positions() {
