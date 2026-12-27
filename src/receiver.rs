@@ -1,5 +1,5 @@
 use super::*;
-use display::{MetadataSize, clock, time};
+use display::{clock, time};
 use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative, rems};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
@@ -274,8 +274,8 @@ impl Player {
                 .child(self.keys(s, unit * 0.82, cx));
             return self.deck(body, footer, w, h);
         }
-        let name = self.playback_title(s, &name, MetadataSize::Tv(u), cx);
-        let info = self.playback_subtitle(s, MetadataSize::Tv(u), cx);
+        let name = self.playback_title(s, &name, u, cx);
+        let info = self.playback_subtitle(s, u, cx);
         let queue = self.target(Choice::Queue, cx).px_2().child(
             t.label("☰   Queue")
                 .text_size(px((27. * u).max(14.)))

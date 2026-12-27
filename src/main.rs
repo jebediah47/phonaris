@@ -41,7 +41,6 @@ enum Screen {
 enum Action {
     Check,
     Install,
-    Dashboard,
     Paste,
     Save,
     Start,
@@ -61,7 +60,6 @@ struct Player {
     playlist_playback: Option<gpui::Task<()>>,
     receiver_name: Option<String>,
     theme: Theme,
-    tv_mode: bool,
     on_screen_keyboard: bool,
     queue_focus: Option<usize>,
     owned: bool,
@@ -115,10 +113,6 @@ impl Player {
             return;
         }
         let label = match action {
-            Action::Dashboard => {
-                cx.open_url("https://developer.spotify.com/dashboard/soloist");
-                return;
-            }
             Action::Paste => {
                 self.key = cx
                     .read_from_clipboard()
@@ -154,7 +148,7 @@ impl Player {
             Action::Start => session.start(None).await?,
             Action::Check => session.playback(None).await?,
             Action::Control(control) => session.playback(Some(control)).await?,
-            Action::Dashboard | Action::Paste => unreachable!(),
+            Action::Paste => unreachable!(),
         };
         Ok(Screen::Player(Box::new(state)))
     }
@@ -338,7 +332,7 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(360.), px(80.))),
+                window_min_size: Some(size(px(840.), px(475.))),
                 ..Default::default()
             },
             |window, cx| {
@@ -362,7 +356,6 @@ fn main() {
                         subtitle_scroll: cx.new(|_| display::Marquee::default()),
                         window_visible: window.is_visible(),
                         theme: Theme::load(),
-                        tv_mode: preferences::load_tv_mode(),
                         on_screen_keyboard: preferences::load_on_screen_keyboard(),
                         queue_focus: None,
                         owned: false,
@@ -405,10 +398,6 @@ fn main() {
                             });
                         })
                         .detach();
-                    cx.observe_window_bounds(window, |player, window, _| {
-                        player.ensure_tv_size(window);
-                    })
-                    .detach();
                     Player::tick(cx);
                     player.request(Action::Start, cx);
                     player

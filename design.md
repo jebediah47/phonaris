@@ -1,4 +1,4 @@
-# Phonaris desktop design
+# Phonaris design reference
 
 [Original board](design.svg) · 2400 × 3430 px. Each 800 px column describes one complete identity. The white page, dates and hardware photographs present the collection. Use the player samples in the lower half for app surfaces.
 
@@ -24,16 +24,6 @@ Entries give family, weight, size/line height and tracking in desktop pixels.
 | Time and index | Saira 500 16/24 0 | Barlow Condensed 600 18/24 +0.45 | M PLUS 1 Code Medium 16/24 0 |
 
 [Font files and licenses](assets/fonts/) come from [Google Fonts](https://github.com/google/fonts/tree/main/ofl). The board supplies PH-7 as outlined samples only. Use a 5 × 7 grid for supported display characters and Michroma for the entire title when a character is missing. Preserve original case in lists.
-
-## Compact player
-
-The reference is 704 × 264 px. Keep a single-line title. Truncate the album before the artist. Align Queue left, transport centrally and output right. Give every control at least 40 × 40 px and leave 4 px between targets.
-
-- **Contemporary** uses 28 px side insets. Center a continuous ruler at y = 123 with a mint playhead, times below and a hairline at y = 187. Extend the seek target 20 px on either side of the ruler center.
-- **Vintage** uses a brushed face, spaced uppercase labels, a 652 × 86 amber dial at (26, 95) and beveled keys. Align each minute with a long tick. Reserve Fraunces for the current title.
-- **Millennium** places an inset display at (8, 8), a seven-segment elapsed clock on the right, a segmented position bar below and a dark key strip starting at y = 185. Use uppercase control labels.
-
-At 360 × 80 px keep the emblem, title, clock, play/pause and next. Use 16 px semibold titles for Contemporary and Vintage, 17 px Michroma for Millennium and 14 px clocks.
 
 ## Open queue
 
