@@ -37,6 +37,14 @@ struct Scroll {
 }
 
 impl Motion {
+    pub fn reset_playlist_scroll(&mut self, list: &gpui::UniformListScrollHandle) {
+        // Remote input can leave and reenter the list before the next paint.
+        self.scroll = None;
+        let mut state = list.0.borrow_mut();
+        state.deferred_scroll_to_item = None;
+        state.base_handle.set_offset(Default::default());
+    }
+
     pub fn scroll_to(
         &mut self,
         handle: &gpui::ScrollHandle,
@@ -202,6 +210,21 @@ impl Motion {
             0.
         }
     }
+}
+
+#[test]
+fn reentering_a_playlist_cancels_pending_scrolls_before_paint() {
+    let mut motion = Motion::default();
+    let list = gpui::UniformListScrollHandle::default();
+    let handle = list.0.borrow().base_handle.clone();
+    handle.set_offset(gpui::point(px(0.), px(-128.)));
+    motion.scroll_to(&handle, px(-603.), px(64.));
+    list.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+
+    motion.reset_playlist_scroll(&list);
+    assert!(motion.scroll.is_none());
+    assert!(list.0.borrow().deferred_scroll_to_item.is_none());
+    assert_eq!(handle.offset().y, px(0.));
 }
 
 #[test]

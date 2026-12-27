@@ -3806,6 +3806,7 @@ dependencies = [
  "async-channel",
  "base64",
  "dirs 7.0.0",
+ "fastrand",
  "futures-lite",
  "getrandom 0.4.4",
  "gpui",

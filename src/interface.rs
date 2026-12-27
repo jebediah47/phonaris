@@ -39,6 +39,7 @@ pub enum Choice {
     OpenPlaylist(usize),
     OpenLikedSongs,
     PlayLikedSongs,
+    ShufflePlaylist,
     RetryPlaylist,
     PlaylistSearch(playlist::SearchAction),
     PasteClient,
@@ -214,6 +215,7 @@ impl Player {
             Choice::OpenPlaylist(index) => self.open_playlist(Some(index), cx),
             Choice::OpenLikedSongs => self.open_playlist(None, cx),
             Choice::PlayLikedSongs => self.play_liked_songs(cx),
+            Choice::ShufflePlaylist => self.shuffle_playlist(cx),
             Choice::RetryPlaylist => self.load_playlist(cx),
             Choice::PlaylistSearch(action) => self.update_playlist_search(action),
             Choice::Queue => {
@@ -255,6 +257,9 @@ impl Player {
         let anchor = gpui::ScrollAnchor::for_handle(self.scroll.clone());
         choices.push((item.clone(), anchor.clone()));
         let active = match (&item, self.theme) {
+            (Choice::Play(_) | Choice::PlayLikedSongs, _) if self.page == Playlist => {
+                self.theme.style().text
+            }
             (Choice::Request(Action::Control(Control::Pause | Control::Play)), Contemporary) => {
                 0xffffff
             }
@@ -280,6 +285,9 @@ impl Player {
             .cursor_pointer()
             .hover(|d| d.opacity(0.82))
             .on_click(cx.listener(move |p, _, w, cx| {
+                if let Some(view) = &mut p.playlist_view {
+                    view.focused_track = None;
+                }
                 p.cursor = id;
                 p.choose(item.clone(), w, cx)
             }))
@@ -351,7 +359,7 @@ impl Player {
         cx.notify();
         let k = &e.keystroke;
         let key = k.key.as_str();
-        if self.page == Playlist && self.handle_playlist_search_key(k, w, cx) {
+        if self.page == Playlist && self.handle_playlist_search_key(k, w) {
             return;
         }
         if selects(key)
@@ -445,7 +453,7 @@ impl Player {
             }
             _ => return,
         }
-        if self.page != Playing {
+        if !matches!(self.page, Playing | Playlist) {
             let choices = self.choices.borrow();
             let (choice, anchor) = &choices[self.cursor];
             if matches!(choice, Choice::OpenLikedSongs) {

@@ -24,7 +24,7 @@ pub const EXPIRED: &str = "Playlist access expired. Link your library again.";
 pub const PLAYLIST_CHANGED: &str = "The playlist changed in Spotify. Refreshing tracks…";
 pub const LIMIT: usize = 5;
 const TRACK_LIMIT: usize = 50;
-const LIKED_PLAYBACK_LIMIT: usize = 50;
+const QUEUE_LIMIT: usize = 50;
 
 pub struct Login {
     listener: TcpListener,
@@ -275,6 +275,7 @@ pub async fn playlists(access: &str, offset: usize) -> Result<Playlists> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PlaylistItem {
     pub position: usize,
+    pub duration_ms: Option<soloist::DurationMs>,
     pub uri: Option<SpotifyUri>,
     pub title: Option<TrackTitle>,
     pub artist: Option<ArtistName>,
@@ -307,6 +308,9 @@ fn playlist_item(row: &Value, position: usize) -> PlaylistItem {
         .map(|(_, url)| url);
     PlaylistItem {
         position,
+        duration_ms: data["duration_ms"]
+            .as_u64()
+            .and_then(|ms| soloist::DurationMs::try_new(ms).ok()),
         uri: data["uri"]
             .as_str()
             .and_then(|uri| SpotifyUri::try_new(uri).ok())
@@ -432,13 +436,13 @@ pub async fn start_playlist_item(
     start_on_receiver(access, device, &body, receiver_still_active).await
 }
 
-pub async fn start_liked_songs(
+pub async fn start_queue(
     access: &str,
     device: &str,
     tracks: &[SpotifyUri],
     receiver_still_active: impl FnOnce() -> bool,
 ) -> Result<()> {
-    let body = liked_playback_body(tracks);
+    let body = queue_body(tracks);
     start_on_receiver(access, device, &body, receiver_still_active).await
 }
 
@@ -447,11 +451,18 @@ pub fn liked_playback_queue(items: &[PlaylistItem]) -> Vec<SpotifyUri> {
     items
         .iter()
         .filter_map(|item| item.uri.clone())
-        .take(LIKED_PLAYBACK_LIMIT)
+        .take(QUEUE_LIMIT)
         .collect()
 }
 
-fn liked_playback_body(tracks: &[SpotifyUri]) -> Value {
+pub fn shuffled_queue(items: &[PlaylistItem]) -> Vec<SpotifyUri> {
+    let playable = items.iter().filter_map(|item| item.uri.as_ref());
+    let mut sample = fastrand::choose_multiple(playable, QUEUE_LIMIT);
+    fastrand::shuffle(&mut sample);
+    sample.into_iter().cloned().collect()
+}
+
+fn queue_body(tracks: &[SpotifyUri]) -> Value {
     serde_json::json!({"uris": tracks})
 }
 
@@ -515,7 +526,7 @@ pub fn demo_items(offset: usize) -> (Vec<PlaylistItem>, Option<usize>) {
     let tracks = items.iter().enumerate().skip(offset).take(2).map(|(position, (title, artist, album, cover))| {
         let uri = match position { 0 => "Orbit", 1 => "Daybreak", 2 => "LongWayHome", 3 => "HarborLights", _ => "QuietSignal" };
         playlist_item(&serde_json::json!({"item": {
-            "uri":format!("spotify:track:{uri}"), "name":title,"artists":[{"name":artist}],
+            "uri":format!("spotify:track:{uri}"), "name":title,"duration_ms":360000,"artists":[{"name":artist}],
             "album":{"name":album,"images":[{"url":format!("https://i.scdn.co/image/{cover}")}]}
         }}), position)
     }).collect();
@@ -636,10 +647,20 @@ mod tests {
         let expected = (3..53)
             .map(|index| format!("spotify:track:saved{index}"))
             .collect::<Vec<_>>();
-        assert_playback_put(
-            liked_playback_body(&tracks),
-            serde_json::json!({"uris":expected}),
-        );
+        assert_playback_put(queue_body(&tracks), serde_json::json!({"uris":expected}));
+    }
+
+    #[test]
+    fn shuffle_samples_playable_tracks_without_replacement() {
+        let saved: Vec<_> = (0..70).map(|i| playlist_item(
+            &serde_json::json!({"item":{"uri":format!("spotify:track:song{i}"),"is_playable":i > 0}}), i
+        )).collect();
+        let queue = shuffled_queue(&saved);
+        assert_eq!(queue.len(), QUEUE_LIMIT);
+        let unique: std::collections::HashSet<_> = queue.iter().map(|uri| uri.as_str()).collect();
+        assert_eq!(unique.len(), QUEUE_LIMIT);
+        assert!(!unique.contains("spotify:track:song0"));
+        assert!(shuffled_queue(&saved[..1]).is_empty());
     }
 
     fn assert_playback_put(body: Value, expected: Value) {

@@ -19,8 +19,6 @@ pub(super) struct Search {
     pub(super) editing: bool,
     pub(super) results: Vec<usize>,
     pub(super) list: UniformListScrollHandle,
-    editing_offset: Option<Point<Pixels>>,
-    unfiltered_offset: Option<Point<Pixels>>,
     unfiltered_list_offset: Option<Point<Pixels>>,
 }
 
@@ -86,9 +84,7 @@ impl Player {
         }
         match action {
             SearchAction::Edit => {
-                search.editing_offset = Some(self.scroll.offset());
                 if !search.active() {
-                    search.unfiltered_offset = search.editing_offset;
                     search.unfiltered_list_offset = Some(view.list.0.borrow().base_handle.offset());
                 }
                 search.editing = true;
@@ -96,19 +92,13 @@ impl Player {
             }
             SearchAction::Done | SearchAction::Clear => {
                 search.editing = false;
-                if let Some(offset) = search.editing_offset.take() {
-                    self.scroll.set_offset(offset);
-                }
                 if matches!(action, SearchAction::Clear) {
                     search.query.clear();
                 }
-                if !search.active() {
-                    if let Some(offset) = search.unfiltered_offset.take() {
-                        self.scroll.set_offset(offset);
-                    }
-                    if let Some(offset) = search.unfiltered_list_offset.take() {
-                        view.list.0.borrow().base_handle.set_offset(offset);
-                    }
+                if !search.active()
+                    && let Some(offset) = search.unfiltered_list_offset.take()
+                {
+                    view.list.0.borrow().base_handle.set_offset(offset);
                 }
                 if matches!(action, SearchAction::Done) {
                     return;
@@ -127,12 +117,7 @@ impl Player {
         search.refresh(&tracks.items);
     }
 
-    pub fn handle_playlist_search_key(
-        &mut self,
-        key: &Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn handle_playlist_search_key(&mut self, key: &Keystroke, window: &Window) -> bool {
         if !self
             .playlist_view
             .as_ref()
@@ -163,12 +148,11 @@ impl Player {
                 let Some(next) = next.and_then(|index| KEYBOARD.as_bytes().get(index)) else {
                     return false;
                 };
-                let Some((index, (_, anchor))) = choices.iter().enumerate().find(|(_, (choice, _))| {
+                let Some((index, _)) = choices.iter().enumerate().find(|(_, (choice, _))| {
                     matches!(choice, Choice::PlaylistSearch(SearchAction::Append(c)) if *c == char::from(*next))
                 }) else { return false };
                 self.cursor = index;
                 self.keyboard_focus = true;
-                anchor.scroll_to(window, cx);
             }
             "space" => self.update_playlist_search(SearchAction::Append(' ')),
             _ if !key.modifiers.control && !key.modifiers.platform && !key.modifiers.function => {
@@ -200,13 +184,13 @@ impl Player {
     }
 
     pub(super) fn playlist_search_field(&self, search: &Search) -> Div {
-        text(21.)
+        text(16.)
             .px_3()
             .py_2()
             .bg(rgb(self.theme.selection()))
             .truncate()
             .child(if search.query.is_empty() {
-                "Track title, artist or album".to_owned()
+                "Title, artist or album".to_owned()
             } else {
                 search.query.clone()
             })
@@ -220,7 +204,8 @@ impl Player {
                 row().gap_1().children(letters.iter().map(|letter| {
                     let c = char::from(*letter);
                     self.target(Choice::PlaylistSearch(SearchAction::Append(c)), cx)
-                        .bg(rgb(self.theme.style().surface))
+                        .bg(rgb(self.theme.style().text).opacity(0.08))
+                        .flex_1()
                         .child(text(17.).child(c.to_string()))
                 }))
             }))
