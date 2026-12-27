@@ -144,7 +144,7 @@ fn is_spotify_cover(url: &str) -> bool {
     id.is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))
 }
 
-#[nutype(validate(predicate = is_spotify_cover), derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Deref))]
+#[nutype(validate(predicate = is_spotify_cover), derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Deref))]
 pub struct CoverUrl(String);
 
 #[cfg(test)]

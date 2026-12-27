@@ -17,6 +17,7 @@ cleanup() {
         rm -f "$state/covers/"*.cover
         rmdir "$state/covers"
     fi
+    rm -rf "$state/playlist-tracks"
     rmdir "$state"
 }
 trap cleanup EXIT

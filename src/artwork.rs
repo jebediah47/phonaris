@@ -198,14 +198,25 @@ impl Player {
         self.clearing = true;
         self.drop_covers(cx);
         let old = std::mem::take(&mut self.cache);
+        self.library.liked_songs = Default::default();
+        let old_tracks = self.library.track_cache.take();
+        self.library.track_cache = old_tracks.as_ref().map(|cache| cache.replacement());
         cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { old.clear() }).await;
+            let cleared = cx
+                .background_spawn(async move {
+                    let artwork = old.clear().is_ok();
+                    let tracks = old_tracks
+                        .map_or_else(playlist::cache::clear_unlinked, |cache| cache.clear())
+                        .is_ok();
+                    artwork && tracks
+                })
+                .await;
             let _ = this.update(cx, |p, cx| {
                 p.clearing = false;
-                p.cache_message = Some(if result.is_ok() {
-                    "Artwork cache cleared."
+                p.cache_message = Some(if cleared {
+                    "Cache cleared."
                 } else {
-                    "Could not clear all cached artwork."
+                    "Could not clear all cached data."
                 });
                 cx.notify();
             });

@@ -226,6 +226,9 @@ impl Player {
             Choice::LoadPlaylists(offset) => {
                 if offset == 0 {
                     self.playlist_scroll.set_offset(Default::default());
+                    if self.library.busy.is_none() {
+                        self.library.liked_songs.refresh();
+                    }
                 }
                 self.library.fetch(offset, None, cx);
             }
