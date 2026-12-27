@@ -54,7 +54,7 @@ Open **Settings → Connection → Device name → Rename** to choose a differen
 <details>
 <summary><strong>Browse your saved playlists on Phonaris</strong></summary>
 
-Home shows recently played tracks and playlists. Swipe horizontally or move focus along the playlist shelf to browse. Open a cover to browse the playlist, then select a track or **Play**. Without a linked library, Home shows up to five playlists played during this connection. To browse your saved playlists too, link your Spotify library once.
+Home shows recently played tracks and playlists. Use the arrow buttons, swipe horizontally, or move focus along the playlist shelf to browse. Open a cover to browse the playlist, then select a track or **Play**. Without a linked library, Home shows up to five playlists played during this connection. To browse your saved playlists too, link your Spotify library once.
 
 1. Create a Web API app and register `http://127.0.0.1:8888/callback` as its redirect URI. [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 2. Copy the app’s **Client ID**, press **H** in Phonaris, and choose **Link library → Paste client ID**.
