@@ -32,7 +32,7 @@ fn item(key: &str) -> Value {
         "identity":{"name":title},
         "visual_identity":{"cover":covers},
         "creators":[{"entity":{"decorations":{"identity":{"name":artist}}}}],
-        "parent":{"entity":{"decorations":{"identity":{"name":album}}}},
+        "parent":{"entity":{"uri":format!("spotify:album:{key}"),"decorations":{"identity":{"name":album}}}},
         "playback":{"duration_ms":360000}
     }})
 }

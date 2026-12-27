@@ -110,6 +110,7 @@ impl Snapshot {
         let audio = self
             .audio_quality
             .and_then(|value| AudioQuality::deserialize(value).ok());
+        let context = self.context.and_then(|c| Track::try_from(c).ok());
         let mut state = Playback {
             active_device: None,
             status: self.status,
@@ -117,10 +118,12 @@ impl Snapshot {
             source_bit_depth: audio
                 .filter(|q| q.tier == Quality::Lossless)
                 .and_then(|q| q.source_bit_depth),
-            playlist: self
-                .context
-                .and_then(|c| Track::try_from(c).ok())
-                .filter(Track::is_playlist),
+            album_context: context
+                .as_ref()
+                .and_then(Track::uri)
+                .filter(|uri| uri.starts_with("spotify:album:"))
+                .cloned(),
+            playlist: context.filter(Track::is_playlist),
             track: self.item.unwrap_or_default(),
             position_ms: None,
             position_at: Instant::now(),
@@ -434,6 +437,25 @@ mod tests {
             playback.track.cover.expect("cover").as_str(),
             "https://i.scdn.co/image/abc"
         );
+    }
+
+    #[test]
+    fn album_context_is_distinct_from_the_items_parent_and_the_playlist_shelf() {
+        let snapshot: Snapshot = serde_json::from_value(json!({
+            "status":"playing", "context":{"uri":"spotify:album:compilation"},
+            "item":{"decorations":{"parent":{"entity":{"uri":"spotify:album:original"}}}}
+        }))
+        .expect("snapshot");
+        let state = snapshot.playback();
+        assert_eq!(
+            state.album_context.as_deref().map(String::as_str),
+            Some("spotify:album:compilation")
+        );
+        assert_eq!(
+            state.track.album_uri.as_deref().map(String::as_str),
+            Some("spotify:album:original")
+        );
+        assert!(state.playlist.is_none());
     }
 
     #[test]
