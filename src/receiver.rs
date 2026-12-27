@@ -34,12 +34,19 @@ fn cover_visible(
     !tile.intersect(&mask).intersect(&viewport).is_empty()
 }
 
-const CALENDAR_COLUMNS: usize = 10;
-
-fn calendar_bank(current: usize, total: usize) -> std::ops::Range<usize> {
-    let capacity = 2 * CALENDAR_COLUMNS;
+fn calendar_bank(current: usize, total: usize) -> (std::ops::Range<usize>, usize) {
+    let columns = if total >= 1000 { 5 } else { 10 };
+    let capacity = 2 * columns;
     let start = current / capacity * capacity;
-    start..(start + capacity).min(total)
+    (start..start.saturating_add(capacity).min(total), columns)
+}
+
+fn track_counter(index: usize, total: usize) -> String {
+    if total >= 1000 {
+        format!("{} / {total}", index + 1)
+    } else {
+        format!("{:02}  /  {total:02}", index + 1)
+    }
 }
 
 fn when_visible(action: impl FnOnce(&mut App) + 'static) -> gpui::Canvas<()> {
@@ -283,7 +290,7 @@ impl Player {
         let position = self.library.now.position;
         let index = position.map_or_else(
             || "—".to_owned(),
-            |(index, total)| format!("{:02}  /  {total:02}", index + 1),
+            |(index, total)| track_counter(index, total),
         );
         let name = self.message.clone().unwrap_or_else(|| title(&s.track));
         if self.queue_focus.is_some() {
@@ -492,7 +499,11 @@ impl Player {
                         .border_color(rgb(0xb6aa99))
                         .font_family("Barlow Condensed")
                         .child(t.label("Track"))
-                        .child(text(43. * u).child(index))
+                        .child(
+                            text((425. / index.len() as f32).min(43.) * u)
+                                .whitespace_nowrap()
+                                .child(index),
+                        )
                         .child(t.label("Elapsed"))
                         .child(text(60. * u).child(time(elapsed(s)))),
                 )
@@ -555,35 +566,34 @@ impl Player {
     }
 
     fn music_calendar(&self, playing: usize, total: usize, scale: f32) -> Div {
-        let bank = calendar_bank(playing, total);
-        let width = px((35. * scale).max(20.));
+        let (bank, columns) = calendar_bank(playing, total);
+        let width = px((35. * scale).max(20.) * 10. / columns as f32);
         let height = px((27. * scale).max(20.));
         let gutter = px((4. * scale).max(2.));
         let digits = self.theme.style().clock;
         col()
             .gap_1()
             .child(self.theme.label("Music calendar"))
-            .children(bank.clone().step_by(CALENDAR_COLUMNS).map(|start| {
+            .children(bank.clone().step_by(columns).map(|start| {
                 row()
                     .gap(gutter)
-                    .children(
-                        (start..(start + CALENDAR_COLUMNS).min(bank.end)).map(|index| {
-                            let current = index == playing;
-                            let played = index < playing;
-                            row()
-                                .justify_center()
-                                .w(width)
-                                .h(height)
-                                .bg(rgb(if current { 0xa4dbf9 } else { 0x192a34 }))
-                                .text_color(rgb(if current { 0x101b23 } else { 0xa4dbf9 }))
-                                .when(played, |d| d.opacity(0.42))
-                                .child(
-                                    text(if index < 99 { 14. } else { 11. })
-                                        .font_family(digits)
-                                        .child(format!("{:02}", index + 1)),
-                                )
-                        }),
-                    )
+                    .children((start..(start + columns).min(bank.end)).map(|index| {
+                        let current = index == playing;
+                        let played = index < playing;
+                        row()
+                            .justify_center()
+                            .w(width)
+                            .h(height)
+                            .bg(rgb(if current { 0xa4dbf9 } else { 0x192a34 }))
+                            .text_color(rgb(if current { 0x101b23 } else { 0xa4dbf9 }))
+                            .when(played, |d| d.opacity(0.42))
+                            .child(
+                                text(if index < 99 { 14. } else { 11. })
+                                    .whitespace_nowrap()
+                                    .font_family(digits)
+                                    .child(format!("{:02}", index + 1)),
+                            )
+                    }))
             }))
     }
 
@@ -858,11 +868,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn music_calendar_keeps_the_current_track_in_a_twenty_track_bank() {
-        assert_eq!(calendar_bank(4, 14), 0..14);
-        assert_eq!(calendar_bank(19, 50), 0..20);
-        assert_eq!(calendar_bank(20, 50), 20..40);
-        assert_eq!(calendar_bank(49, 50), 40..50);
+    fn music_calendar_widens_cells_for_large_track_numbers() {
+        assert_eq!(calendar_bank(4, 14), (0..14, 10));
+        assert_eq!(calendar_bank(19, 50), (0..20, 10));
+        assert_eq!(calendar_bank(20, 50), (20..40, 10));
+        assert_eq!(calendar_bank(49, 50), (40..50, 10));
+        assert_eq!(calendar_bank(9999, 10000), (9990..10000, 5));
+        assert_eq!(calendar_bank(10000, 10001), (10000..10001, 5));
+    }
+
+    #[test]
+    fn track_counter_keeps_all_digits_and_compacts_large_totals() {
+        assert_eq!(track_counter(15, 128), "16  /  128");
+        assert_eq!(track_counter(9999, 10000), "10000 / 10000");
     }
 
     #[test]
