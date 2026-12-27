@@ -121,7 +121,7 @@ impl Player {
     fn listen(requests: async_channel::Receiver<(Action, Option<ApiKey>)>, cx: &mut Context<Self>) {
         enum Input {
             Request(Result<(Action, Option<ApiKey>), async_channel::RecvError>),
-            Update(Result<Playback, Error>),
+            Update(Result<Box<Playback>, Error>),
         }
         let (updates, responses) = async_channel::bounded(1);
         let shutdown = updates.clone();
@@ -131,7 +131,7 @@ impl Player {
                 loop {
                     let input =
                         future::or(async { Input::Request(requests.recv().await) }, async {
-                            Input::Update(session.next_update().await)
+                            Input::Update(session.next_update().await.map(Box::new))
                         })
                         .await;
                     let (requested, result) = match input {
@@ -143,7 +143,7 @@ impl Player {
                             false,
                             Self::execute(&mut session, Action::Check, None).await,
                         ),
-                        Input::Update(update) => (false, update.map(Box::new).map(Screen::Player)),
+                        Input::Update(update) => (false, update.map(Screen::Player)),
                     };
                     let owned = session.owns_receiver();
                     // A rejected command can still have consumed broadcasts.
