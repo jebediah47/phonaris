@@ -276,6 +276,15 @@ impl Player {
         }
         keys
     }
+
+    fn liked_indicator(&self, track: &Track, side: f32) -> Option<gpui::Img> {
+        self.library
+            .now
+            .liked
+            .unwrap_or_else(|| self.library.liked_songs.contains(track))
+            .then(|| self.theme.liked_indicator().size(px(side)).flex_none())
+    }
+
     pub fn receiver(&self, s: &Playback, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let vintage = t == Vintage;
@@ -373,6 +382,13 @@ impl Player {
                 .child(self.keys(s, unit * 0.82, cx));
             return self.deck(body, footer, w, h);
         }
+        let track_line = |label: Div| {
+            let side = if t == Contemporary { 40. * u } else { 20. };
+            row()
+                .gap_2()
+                .child(label)
+                .children(self.liked_indicator(&s.track, side))
+        };
         let name = self.metadata_entry(self.playback_title(s, &name, u, cx));
         let info = self.metadata_entry(self.playback_subtitle(s, u, cx));
         let queue = self.target(Choice::Queue, cx).px_2().child(
@@ -404,12 +420,12 @@ impl Player {
                             .child(
                                 col()
                                     .gap_1()
-                                    .child(
+                                    .child(track_line(
                                         text(40. * u)
                                             .font_family("Saira")
                                             .text_color(rgb(0x96d9bd))
                                             .child(index),
-                                    )
+                                    ))
                                     .child(name)
                                     .child(info),
                             )
@@ -498,7 +514,7 @@ impl Player {
                         .border_l_1()
                         .border_color(rgb(0xb6aa99))
                         .font_family("Barlow Condensed")
-                        .child(t.label("Track"))
+                        .child(track_line(t.label("Track")))
                         .child(
                             text((425. / index.len() as f32).min(43.) * u)
                                 .whitespace_nowrap()
@@ -520,7 +536,7 @@ impl Player {
                         .flex_1()
                         .min_w_0()
                         .gap(px(26. * u))
-                        .child(t.label(&format!("Track   {index}")))
+                        .child(track_line(t.label(&format!("Track   {index}"))))
                         .child(name)
                         .child(info)
                         .child(
@@ -837,13 +853,7 @@ impl Player {
                             )
                             .child(text(13.).truncate().child(artist(&s.track))),
                     )
-                    .when(
-                        self.library
-                            .now
-                            .liked
-                            .unwrap_or_else(|| self.library.liked_songs.contains(&s.track)),
-                        |d| d.child(t.liked_indicator().size(px(26. * zoom)).flex_none()),
-                    ),
+                    .children(self.liked_indicator(&s.track, 26. * zoom)),
             )
             .when(w >= 760., |d| d.child(self.timeline(s, w * 0.24, cx)))
             .child(self.keys(s, 48. * zoom, cx));
