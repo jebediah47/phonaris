@@ -61,6 +61,12 @@ impl Motion {
         });
     }
 
+    pub fn keyboard_scrolling(&self) -> bool {
+        self.scroll
+            .as_ref()
+            .is_some_and(|scroll| scroll.handle.offset().y == scroll.last)
+    }
+
     pub fn route(&mut self, page: Page, queue: bool, screen: &Screen) {
         let next = (page, queue, std::mem::discriminant(screen));
         let Some(old) = self.route.replace(next) else {
@@ -88,15 +94,6 @@ impl Motion {
         self.pressed = None;
         self.focus = None;
         self.previous = None;
-    }
-
-    pub fn queue_position(&self, first: impl Fn(usize) -> usize, focus: usize) -> f32 {
-        let target = first(focus) as f32;
-        let Some(Focus::Queue(old)) = self.previous else {
-            return target;
-        };
-        let distance = first(old) as f32 - target;
-        target + distance.clamp(-1., 1.) * (1. - self.progress).powi(3)
     }
 
     pub fn change_track(&mut self, old: &Track, new: &Track) {
@@ -157,8 +154,9 @@ impl Motion {
         if let Some(scroll) = &mut self.scroll {
             let mut offset = scroll.handle.offset();
             let time = now.duration_since(scroll.start).as_secs_f32() / 0.18;
-            if offset.y != scroll.last || !matches!(focus, Some(Focus::Track(_))) {
-                // Wheel input takes over from keyboard scrolling.
+            if offset.y != scroll.last || !matches!(focus, Some(Focus::Track(_) | Focus::Queue(_)))
+            {
+                // Manual scrolling takes over from keyboard scrolling.
                 self.scroll = None;
             } else if !animate || time >= 1. {
                 offset.y = scroll.to;
@@ -239,18 +237,6 @@ fn focus_is_immediate_and_releases_the_old_target() {
     motion.progress = 1.;
     assert_eq!(motion.highlight(Focus::Track(1)), 0.);
     assert_eq!(motion.highlight(Focus::Track(2)), 1.);
-}
-
-#[test]
-fn queue_scroll_is_bounded_even_when_remote_input_skips_rows() {
-    let mut motion = Motion {
-        previous: Some(Focus::Queue(1)),
-        ..Default::default()
-    };
-    let start = |i: usize| i.saturating_sub(2);
-    assert_eq!(motion.queue_position(start, 8), 5.);
-    motion.progress = 1.;
-    assert_eq!(motion.queue_position(start, 8), 6.);
 }
 
 #[test]

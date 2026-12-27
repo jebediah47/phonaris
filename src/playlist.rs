@@ -602,7 +602,38 @@ impl Player {
         };
         let tracks = view.tracks(&self.library);
         let len = view.len(tracks);
-        if let Some(index) = view.focused_track {
+        let row_height = window.pixel_snap(window.rem_size() * ROW_HEIGHT);
+        if let Some(scroll) = scrollbar::PageScroll::from_key(key) {
+            let list = view.scroll_handle();
+            let handle = list.0.borrow().base_handle.clone();
+            if let Some(index) = view.focused_track.filter(|_| len > 0) {
+                let viewport = handle.bounds().size.height;
+                let rows = ((viewport / row_height) as usize).max(1);
+                let index = if self.motion.keyboard_scrolling() {
+                    index
+                } else {
+                    scrollbar::visible_row(&handle, index, row_height, len - 1)
+                };
+                let next = scroll.index(index, rows, len - 1);
+                list.scroll_to_item(next, ScrollStrategy::Nearest);
+                view.focused_track = Some(next);
+            } else {
+                scroll.apply(&handle);
+            }
+            return true;
+        }
+        if let Some(focus) = view.focused_track {
+            let visible = scrollbar::visible_row(
+                &view.scroll_handle().0.borrow().base_handle,
+                focus,
+                row_height,
+                len.saturating_sub(1),
+            );
+            let index = if self.motion.keyboard_scrolling() {
+                focus
+            } else {
+                visible
+            };
             let next = match key {
                 "left" => {
                     view.focused_track = None;
@@ -612,7 +643,11 @@ impl Player {
                 "up" => index.checked_sub(1),
                 "down" | "right" | "tab" => (index + 1 < len).then_some(index + 1),
                 "return" | "enter" | "select" => {
-                    if let Some(source) = view.source_index(index, tracks) {
+                    if visible != focus {
+                        if !self.motion.keyboard_scrolling() {
+                            view.focused_track = Some(visible);
+                        }
+                    } else if let Some(source) = view.source_index(focus, tracks) {
                         self.play_playlist_item(source, None, cx);
                     }
                     return true;
@@ -625,11 +660,10 @@ impl Player {
                 let state = list.0.borrow();
                 if let Some(size) = state.last_item_size {
                     let handle = &state.base_handle;
-                    let height = window.pixel_snap(window.rem_size() * ROW_HEIGHT);
-                    let top = height * next;
-                    let bottom = top + height;
+                    let top = row_height * next;
+                    let bottom = top + row_height;
                     let y = handle.offset().y.min(-bottom + size.item.height).max(-top);
-                    self.motion.scroll_to(handle, y, height);
+                    self.motion.scroll_to(handle, y, row_height);
                 } else {
                     drop(state);
                     list.scroll_to_item(next, ScrollStrategy::Nearest);
