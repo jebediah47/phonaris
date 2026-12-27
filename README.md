@@ -21,13 +21,14 @@ Open Phonaris and [connect Spotify](#connect-spotify). The Flatpak keeps its own
 
 ### Switch an existing Flatpak install
 
-If you installed an older GitHub Releases bundle, quit Phonaris and reinstall it once from the update feed. Flatpak keeps your settings and Soloist setup for the same app ID.
+If you installed an older GitHub Releases bundle, quit Phonaris, remove the old package, then install from the update feed. The uninstall command below keeps your settings and Soloist setup.
 
 ```sh
-flatpak install --user --reinstall --from https://jebediah47.github.io/phonaris/Phonaris.flatpakref
+flatpak uninstall --user --app io.github.jebediah47.Phonaris
+flatpak install --user --from https://jebediah47.github.io/phonaris/Phonaris.flatpakref
 ```
 
-Use `--system` in place of `--user` if you originally installed Phonaris system-wide.
+Use `--system` in both commands if you originally installed Phonaris system-wide.
 
 ## Choose your receiver
 
