@@ -12,6 +12,26 @@ use std::{
 const CAPACITY: u64 = 128 * 1024 * 1024;
 const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
+pub enum Cover {
+    Loading,
+    Ready(Arc<gpui::RenderImage>),
+    Failed(std::time::Instant),
+}
+
+impl Cover {
+    pub fn image(&self) -> Option<&Arc<gpui::RenderImage>> {
+        if let Self::Ready(image) = self {
+            Some(image)
+        } else {
+            None
+        }
+    }
+
+    fn should_retry(&self) -> bool {
+        matches!(self, Self::Failed(at) if at.elapsed() >= Duration::from_secs(60))
+    }
+}
+
 pub struct Cache {
     directory: Option<PathBuf>,
     retired: Mutex<bool>,
@@ -144,8 +164,10 @@ impl Cache {
 
 impl Player {
     fn drop_covers(&mut self, cx: &mut Context<Self>) {
-        for image in self.covers.drain().filter_map(|(_, i)| i) {
-            cx.drop_image(image, None);
+        for (_, cover) in self.covers.drain() {
+            if let Cover::Ready(image) = cover {
+                cx.drop_image(image, None);
+            }
         }
     }
 
@@ -182,13 +204,13 @@ impl Player {
         let visible = self
             .recent
             .iter()
-            .chain(&self.playlists)
+            .chain(self.library.items(&self.playlists))
             .chain([&state.track])
             .filter_map(|t| t.cover.as_ref());
         self.covers.retain(|url, image| {
-            let keep = visible.clone().any(|u| u == url);
-            if !keep && let Some(img) = image.take() {
-                cx.drop_image(img, None)
+            let keep = !image.should_retry() && visible.clone().any(|u| u == url);
+            if !keep && let Some(img) = image.image() {
+                cx.drop_image(img.clone(), None)
             }
             keep
         });
@@ -196,7 +218,7 @@ impl Player {
             if self.covers.contains_key(url) {
                 continue;
             }
-            self.covers.insert(url.clone(), None);
+            self.covers.insert(url.clone(), Cover::Loading);
             let url = url.clone();
             let renderer = cx.svg_renderer();
             let cache = self.cache.clone();
@@ -210,7 +232,8 @@ impl Player {
                     if Arc::ptr_eq(&cache, &p.cache)
                         && let Some(image) = p.covers.get_mut(&url)
                     {
-                        *image = result;
+                        *image = result
+                            .map_or_else(|| Cover::Failed(std::time::Instant::now()), Cover::Ready);
                         cx.notify();
                     }
                 });
@@ -223,6 +246,14 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_covers_retry_only_after_the_cooldown() {
+        let now = std::time::Instant::now();
+        assert!(!Cover::Loading.should_retry());
+        assert!(!Cover::Failed(now).should_retry());
+        assert!(Cover::Failed(now - Duration::from_secs(61)).should_retry());
+    }
+
     #[test]
     fn cached_covers_expire_and_clearing_rejects_late_downloads() {
         let dir = tempfile::tempdir().expect("cache directory");

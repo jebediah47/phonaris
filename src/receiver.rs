@@ -39,7 +39,7 @@ impl Player {
             .cover
             .as_ref()
             .and_then(|u| self.covers.get(u))
-            .and_then(Option::as_ref)
+            .and_then(artwork::Cover::image)
         {
             gpui::img(image.clone())
         } else if std::env::var_os("PHONARIS_DEMO").is_some() && t.album.is_some() {
@@ -535,6 +535,8 @@ impl Player {
                     )
                 }))
         };
+        let page = self.library.page.as_ref();
+        let playlists = self.library.items(&self.playlists);
         let body = col()
             .gap_2()
             .child(
@@ -546,11 +548,73 @@ impl Player {
                             .child(text(28.).child("⚙")),
                     ),
             )
-            .child(t.heading("Your playlists", w * 0.7, 30. * zoom))
-            .child(if self.playlists.is_empty() {
-                text(16.).child("Play a playlist through Spotify Connect to see it here.")
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .child(t.heading(
+                        if page.is_some() {
+                            "Your playlists"
+                        } else {
+                            "Recent playlists"
+                        },
+                        w * 0.56,
+                        30. * zoom,
+                    ))
+                    .child(
+                        row()
+                            .gap_2()
+                            .when_some(page, |mut d, page| {
+                                let limit = spotify::LIMIT;
+                                if page.offset > 0 {
+                                    d = d.child(
+                                        self.target(
+                                            Choice::Playlists(page.offset.saturating_sub(limit)),
+                                            cx,
+                                        )
+                                        .child(text(22.).child("←")),
+                                    );
+                                }
+                                if page.more || page.offset > 0 {
+                                    d = d.child(
+                                        text(15.)
+                                            .child(format!("Page {}", page.offset / limit + 1)),
+                                    );
+                                }
+                                if page.more {
+                                    d = d.child(
+                                        self.target(Choice::Playlists(page.offset + limit), cx)
+                                            .child(text(22.).child("→")),
+                                    );
+                                }
+                                d
+                            })
+                            .child(
+                                self.target(Choice::Go(Library), cx)
+                                    .px_2()
+                                    .text_color(rgb(style.active))
+                                    .child(text(15.).child(if self.library.busy.is_some() {
+                                        "Loading…"
+                                    } else if self.library.linked {
+                                        "Library"
+                                    } else {
+                                        "Link library"
+                                    })),
+                            ),
+                    ),
+            )
+            .when_some(
+                self.library.message.filter(|_| self.library.busy.is_none()),
+                |d, msg| d.child(text(14.).child(msg)),
+            )
+            .child(if playlists.is_empty() {
+                text(16.).child(if page.is_some() {
+                    "No playlists on this page."
+                } else {
+                    "Link your library or play a playlist through Spotify Connect."
+                })
             } else {
-                shelf(&self.playlists, true, cx)
+                shelf(playlists, true, cx)
             })
             .child(t.heading("Recently played", w * 0.7, 23. * zoom))
             .child(if self.recent.is_empty() {

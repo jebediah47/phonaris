@@ -1,7 +1,9 @@
 mod artwork;
 mod display;
 mod interface;
+mod library;
 mod receiver;
+mod spotify;
 use interface::{Choice, Page};
 use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
@@ -60,12 +62,13 @@ struct Player {
     choices: RefCell<Vec<(Choice, gpui::ScrollAnchor)>>,
     dim: bool,
     last_input: std::time::Instant,
+    library: library::Library,
     playlists: Vec<Track>,
     recent: Vec<Track>,
     cache: Arc<artwork::Cache>,
     clearing: bool,
     cache_message: Option<&'static str>,
-    covers: std::collections::HashMap<CoverUrl, Option<Arc<gpui::RenderImage>>>,
+    covers: std::collections::HashMap<CoverUrl, artwork::Cover>,
     requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
     key: Option<ApiKey>,
@@ -205,7 +208,11 @@ impl Player {
             while let Ok((requested, owned, result)) = responses.recv().await {
                 if this
                     .update(cx, |player, cx| {
+                        let entering = !matches!(player.screen, Screen::Player(_));
                         player.apply_update(requested, owned, result);
+                        if entering && matches!(player.screen, Screen::Player(_)) {
+                            player.library.fetch(0, None, cx);
+                        }
                         player.update_history();
                         player.refresh_progress(cx);
                         cx.notify();
@@ -339,6 +346,7 @@ fn main() {
                         choices: RefCell::default(),
                         dim: false,
                         last_input: std::time::Instant::now(),
+                        library: library::Library::new(),
                         playlists: vec![],
                         recent: vec![],
                         cache: Default::default(),

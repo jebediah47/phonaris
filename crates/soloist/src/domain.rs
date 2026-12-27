@@ -135,8 +135,13 @@ pub enum Quality {
 pub struct SourceBitDepth(u8);
 
 fn is_spotify_cover(url: &str) -> bool {
-    url.strip_prefix("https://i.scdn.co/image/")
-        .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+    let id = url
+        .strip_prefix("https://i.scdn.co/image/")
+        .or_else(|| url.strip_prefix("https://image-cdn-ak.spotifycdn.com/image/"))
+        .or_else(|| url.strip_prefix("https://image-cdn-fa.spotifycdn.com/image/"))
+        .or_else(|| url.strip_prefix("https://mosaic.scdn.co/640/"))
+        .or_else(|| url.strip_prefix("https://mosaic.scdn.co/300/"));
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))
 }
 
 #[nutype(validate(predicate = is_spotify_cover), derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Deref))]

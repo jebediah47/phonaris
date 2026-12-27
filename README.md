@@ -17,7 +17,7 @@ Run `./scripts/demo --setup` to try onboarding with the fake CLI. Choose **Get S
 
 ## TV and desktop controls
 
-Phonaris opens in the widescreen TV layout. Use the arrow keys or **Tab** to move focus, **Enter** or **Select** to choose, and **Esc** or **Backspace** to go back. A mouse click hides the keyboard outline. Choose the logo or press **H** for Home. Home shows up to five playlists and tracks seen in this connection, without storing listening history on disk. Select a cover to play it. Soloist does not expose your full Spotify library.
+Phonaris opens in the widescreen TV layout. Use the arrow keys or **Tab** to move focus, **Enter** or **Select** to choose, and **Esc** or **Backspace** to go back. A mouse click hides the keyboard outline. Choose the logo or press **H** for Home. Home shows recently played tracks and lists playlists from your linked library. Use the arrows beside the playlist heading to browse five at a time. Select a cover to play it through Soloist. Without a linked library, Home shows up to five playlists played during this connection.
 
 Open the gear or press **S** for Settings. Display includes full screen and a session-only dimmer. About describes Phonaris and Spotify Soloist.
 
@@ -44,6 +44,16 @@ See [design.md](design.md) for the visual specifications and [assets/fonts](asse
 3. In Spotify on the same network, select **Phonaris** from the devices menu if prompted. Phonaris listens for login events while waiting for device selection. Saving a key alone does not confirm login.
 
 Phonaris starts its receiver with a loopback WebSocket and stops it when the window closes. An existing external receiver stays under your control. Start it with `soloist --device-name Phonaris --ws 127.0.0.1:0` using the default data directory. Stop it before changing the key. Playback and queue changes arrive over the persistent [Soloist WebSocket API](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). Use **R** to request a fresh snapshot.
+
+## Link your playlists
+
+[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api) supplies playback metadata. Listing saved playlists needs [separate read access through the Spotify Web API](https://developer.spotify.com/personal/documentation/web-api/tutorials/read-playlists).
+
+1. Create a Web API app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) with the redirect URI `http://127.0.0.1:8888/callback`. Spotify permits a [dynamic loopback port with PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri).
+2. Copy the app’s **Client ID**. In Phonaris press **H** and choose **Link library → Paste client ID**. Keep the client secret private. The Soloist key is only for playback setup.
+3. Choose **Sign in with Spotify**. In TV mode choose **Copy sign-in link** and paste it into a browser on the computer running Phonaris. Sign in with the Spotify account you use for playback and approve private and collaborative playlist reading.
+
+Phonaris remembers the link using the system keychain. Anyone using this receiver can browse the linked playlists. Use **Home → Library** or **Settings → Connection → Playlist library** to refresh or unlink the library. Unlink before switching accounts. The demo uses a synthetic playlist library and skips Spotify authorization and keychain access.
 
 ## Development
 
