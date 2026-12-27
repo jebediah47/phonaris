@@ -160,14 +160,7 @@ impl Player {
                     .w(px(unit * if modern { 1. } else { 1.52 }))
                     .h(px(unit))
                     .when(modern, |d| d.rounded_full())
-                    .when(modern && center, |d| {
-                        d.bg(rgb(0x96d9bd)).when(
-                            self.keyboard_focus
-                                && self.queue_focus.is_none()
-                                && self.cursor + 1 == self.choices.borrow().len(),
-                            |d| d.border_color(rgb(0xffffff)),
-                        )
-                    })
+                    .when(modern && center, |d| d.bg(rgb(0x96d9bd)))
                     .when_some(key, |d, key| {
                         d.child(
                             key.absolute()

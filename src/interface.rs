@@ -170,7 +170,9 @@ impl Player {
 
     fn choose(&mut self, item: Choice, window: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
-        self.motion.press(self.cursor);
+        if !matches!(item, Choice::Back | Choice::Queue | Choice::Play(_)) {
+            self.motion.press(self.cursor);
+        }
         match item {
             Choice::Back => {
                 if self.page == Playlist {
@@ -250,7 +252,12 @@ impl Player {
         let id = choices.len();
         let anchor = gpui::ScrollAnchor::for_handle(self.scroll.clone());
         choices.push((item.clone(), anchor.clone()));
-        let active = self.theme.style().active;
+        let active = match (&item, self.theme) {
+            (Choice::Request(Action::Control(Control::Pause | Control::Play)), Contemporary) => {
+                0xffffff
+            }
+            _ => self.theme.style().active,
+        };
         let focus = self.motion.highlight(Focus::Control(id));
         let shelf = matches!(item, Choice::OpenPlaylist(_) | Choice::OpenLikedSongs);
         let depth = self.motion.depth(id);
