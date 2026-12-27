@@ -226,3 +226,34 @@ fn prebuilt_artwork_matches_gpui_svg_rendering() {
     compare!("millennium-panel", 1, 0);
     compare!("vintage-pressed", 8, 1);
 }
+
+macro_rules! photo {
+    ($name:literal) => {{
+        static IMAGE: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+            std::sync::LazyLock::new(|| {
+                std::sync::Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Jpeg,
+                    include_bytes!(concat!("../assets/", $name, ".jpg")).to_vec(),
+                ))
+            });
+        gpui::img(IMAGE.clone())
+    }};
+}
+pub(crate) use photo;
+
+impl Theme {
+    pub fn preview(self) -> Img {
+        match self {
+            Contemporary => photo!("modern-preview"),
+            Vintage => photo!("vintage-preview"),
+            Millennium => photo!("millennium-preview"),
+        }
+    }
+    pub fn year(self) -> &'static str {
+        match self {
+            Contemporary => "2026",
+            Vintage => "1976",
+            Millennium => "2001",
+        }
+    }
+}
