@@ -35,7 +35,7 @@ impl Player {
         let pending = self
             .library
             .started
-            .take_if(|order| order.source.as_ref() == context && order.contains(track));
+            .take_if(|order| order.source.as_ref() == context && order.starts_with_track(track));
         let starting = pending.is_some();
         if let Some(order) = pending {
             now.order = order;
@@ -56,7 +56,8 @@ impl Player {
                 ..Default::default()
             };
         } else if !starting && now.track.is_some() && now.track.as_ref() != track {
-            now.order.follow(now.track.as_ref(), track);
+            now.order
+                .follow(now.position.map(|(i, _)| i), track, self.pending_skip);
         }
         now.track = track.cloned();
         now.lookup = None;

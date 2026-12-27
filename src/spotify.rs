@@ -433,21 +433,33 @@ impl TrackOrder {
         track.is_some() && self.uris.iter().any(|uri| uri.as_ref() == track)
     }
 
-    pub fn follow(&mut self, previous: Option<&SpotifyUri>, track: Option<&SpotifyUri>) {
-        // A selected row identifies one occurrence only until the song changes.
-        self.selected = None;
-        if let Some(previous) = previous
-            && track.is_some()
-        {
-            let mut pairs = self.uris.windows(2).enumerate().filter(|(_, pair)| {
-                pair[0].as_ref() == Some(previous) && pair[1].as_ref() == track
-            });
-            if let Some((index, _)) = pairs.next()
-                && pairs.next().is_none()
-            {
-                self.selected = Some(index + 1);
+    pub fn starts_with_track(&self, track: Option<&SpotifyUri>) -> bool {
+        match self.selected {
+            Some(index) => {
+                track.is_some() && self.uris.get(index).and_then(Option::as_ref) == track
             }
+            None => self.contains(track),
         }
+    }
+
+    pub fn follow(
+        &mut self,
+        previous: Option<usize>,
+        track: Option<&SpotifyUri>,
+        skip: Option<isize>,
+    ) {
+        self.selected = previous.and_then(|index| {
+            let neighbor = |step| {
+                index.checked_add_signed(step).filter(|&i| {
+                    track.is_some() && self.uris.get(i).and_then(Option::as_ref) == track
+                })
+            };
+            match skip {
+                Some(step) => neighbor(step),
+                // External changes don't tell us which way playback moved.
+                None => neighbor(-1).xor(neighbor(1)),
+            }
+        });
     }
 
     pub fn position(&self, track: Option<&SpotifyUri>) -> Option<(usize, usize)> {
@@ -747,11 +759,15 @@ mod tests {
         assert_eq!(order.position(Some(&a)), None);
         order.total = Some(3);
         assert_eq!(order.position(Some(&a)), Some((0, 3)));
-        order.follow(Some(&a), Some(&b));
+        assert!(!order.starts_with_track(Some(&b)));
+        assert!(order.starts_with_track(Some(&a)));
+        order.follow(Some(0), Some(&b), None);
         assert_eq!(order.position(Some(&b)), Some((1, 3)));
-        order.follow(Some(&b), Some(&a));
+        order.follow(Some(1), Some(&a), Some(1));
         assert_eq!(order.position(Some(&a)), Some((2, 3)));
-        order.follow(None, Some(&a));
+        order.follow(Some(1), Some(&a), Some(-1));
+        assert_eq!(order.position(Some(&a)), Some((0, 3)));
+        order.follow(Some(1), Some(&a), None);
         assert_eq!(order.position(Some(&a)), None);
     }
 
