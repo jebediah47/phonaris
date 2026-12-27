@@ -6,6 +6,7 @@ use soloist::{CoverUrl, Track};
 use std::cell::RefCell;
 use std::sync::Arc;
 mod player;
+mod preferences;
 mod progress;
 use progress::{Layout, Progress};
 mod theme;
@@ -48,6 +49,7 @@ struct Player {
     window_visible: bool,
     scroll: gpui::ScrollHandle,
     theme: Theme,
+    tv_mode: bool,
     queue_focus: Option<usize>,
     owned: bool,
     preference_error: bool,
@@ -367,6 +369,7 @@ fn main() {
                         bar: cx.new(|_| Progress::default()),
                         window_visible: window.is_visible(),
                         theme: Theme::load(),
+                        tv_mode: preferences::load_tv_mode(),
                         queue_focus: None,
                         owned: false,
                         preference_error: false,
@@ -397,6 +400,10 @@ fn main() {
                             });
                         })
                         .detach();
+                    cx.observe_window_bounds(window, |player, window, _| {
+                        player.ensure_tv_size(window);
+                    })
+                    .detach();
                     Player::tick(cx);
                     player.request(Action::Start, cx);
                     player
