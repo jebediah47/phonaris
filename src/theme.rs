@@ -1,5 +1,5 @@
 use gpui::ParentElement;
-use gpui::{App, Div, FontWeight, Img, Styled, div, rgb};
+use gpui::{App, Div, FontWeight, Img, ObjectFit, Styled, StyledImage, div, px, rgb};
 use std::borrow::Cow;
 
 pub(crate) fn render_image(data: &[u8]) -> gpui::RenderImage {
@@ -231,6 +231,23 @@ impl Theme {
             Millennium => photo!("millennium-liked-songs"),
         }
         .aspect_ratio(342. / 314.)
+    }
+
+    pub fn liked_songs_cover(self, side: f32) -> Img {
+        // The shelf artwork includes a record sleeve or jewel case around the square cover.
+        let (left, top, cover) = if self == Millennium {
+            (50., 22., 580.)
+        } else {
+            (10., 20., 584.)
+        };
+        let scale = side / cover;
+        self.liked_songs()
+            .absolute()
+            .left(px(-left * scale))
+            .top(px(-top * scale))
+            .w(px(684. * scale))
+            .h(px(628. * scale))
+            .object_fit(ObjectFit::Fill)
     }
 
     pub fn preview(self) -> Img {
