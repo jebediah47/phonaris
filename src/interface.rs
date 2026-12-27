@@ -335,6 +335,17 @@ impl Player {
             .when(t == Millennium, |d| d.text_color(rgb(t.style().active)))
             .font_weight(FontWeight::BOLD)
     }
+    fn dimmed(&self) -> bool {
+        self.dim && self.last_input.elapsed().as_secs() >= 600
+    }
+
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.dimmed() {
+            cx.notify();
+        }
+        self.last_input = std::time::Instant::now();
+    }
+
     fn handle_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
         cx.notify();
@@ -907,18 +918,15 @@ impl Render for Player {
             .relative()
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|p, _, _, cx| {
+                p.wake(cx);
                 if p.keyboard_focus {
                     p.keyboard_focus = false;
                     cx.notify();
                 }
             }))
             .on_key_down(cx.listener(Self::handle_key))
-            .on_mouse_move(cx.listener(|p, _, _, cx| {
-                if p.dim && p.last_input.elapsed().as_secs() >= 600 {
-                    cx.notify()
-                }
-                p.last_input = std::time::Instant::now();
-            }));
+            .on_scroll(cx.listener(|p, _, _, cx| p.wake(cx)))
+            .on_mouse_move(cx.listener(|p, _, _, cx| p.wake(cx)));
         let body = match (&self.screen, self.page) {
             (Screen::Player(s), Playing) => self.receiver(s, width, height, cx),
             (_, Welcome) => self.welcome(width, height, cx),
@@ -958,7 +966,7 @@ impl Render for Player {
                 0
             };
         }
-        let dimmed = self.dim && self.last_input.elapsed().as_secs() >= 600;
+        let dimmed = self.dimmed();
         let offset = self.motion.offset;
         root.overflow_hidden()
             .child(

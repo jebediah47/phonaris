@@ -575,7 +575,7 @@ impl Player {
                 let state = list.0.borrow();
                 if let Some(size) = state.last_item_size {
                     let handle = &state.base_handle;
-                    let height = window.rem_size() * 4.5;
+                    let height = window.pixel_snap(window.rem_size() * 4.5);
                     let top = height * next;
                     let bottom = top + height;
                     let y = handle.offset().y.min(-bottom + size.item.height).max(-top);
