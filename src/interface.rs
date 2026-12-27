@@ -28,6 +28,7 @@ pub enum Choice {
     Docs,
     Dim,
     Play(Control),
+    TvMode,
     Fullscreen,
     Compact,
 }
@@ -49,6 +50,13 @@ fn stream_quality(state: Option<&Playback>) -> String {
         Quality::Unknown => "Unavailable",
     }
     .into()
+}
+
+const TV_WIDTH: f32 = 840.;
+const TV_HEIGHT: f32 = 475.;
+
+fn widescreen(tv_mode: bool, viewport: gpui::Size<gpui::Pixels>) -> bool {
+    tv_mode || (viewport.width >= px(TV_WIDTH) && viewport.height >= px(TV_HEIGHT))
 }
 
 fn selects(key: &str) -> bool {
@@ -107,7 +115,7 @@ impl Player {
             .child(
                 col()
                     .relative()
-                    .justify_center()
+                    .when(h >= 160., |d| d.justify_center())
                     .flex_grow(1.)
                     .min_h(px(height - strip))
                     .px(inset)
@@ -115,7 +123,7 @@ impl Player {
                     .pb(px(height * 0.045))
                     .child(content)
                     .when(self.preference_error, |d| {
-                        d.child(t.hint().child("Theme could not be saved."))
+                        d.child(t.hint().child("Settings could not be saved."))
                     })
                     .when_some(self.message.clone(), |d, m| {
                         d.child(t.hint().text_color(rgb(t.style().active)).child(m))
@@ -156,6 +164,20 @@ impl Player {
         };
         self.message = None;
     }
+
+    pub fn ensure_tv_size(&self, window: &mut Window) {
+        let current = window.viewport_size();
+        if self.tv_mode
+            && !window.is_fullscreen()
+            && (current.width < px(TV_WIDTH) || current.height < px(TV_HEIGHT))
+        {
+            window.resize(size(
+                current.width.max(px(TV_WIDTH)),
+                current.height.max(px(TV_HEIGHT)),
+            ));
+        }
+    }
+
     fn choose(&mut self, item: Choice, window: &mut Window, cx: &mut Context<Self>) {
         self.last_input = std::time::Instant::now();
         let connected = matches!(self.screen, Screen::Player(_));
@@ -170,7 +192,7 @@ impl Player {
                         }
                         Settings if !connected => Setup,
                         Appearance | Audio | Display | Connection | About => Settings,
-                        Playing if window.viewport_size().width >= px(840.) => Home,
+                        Playing if widescreen(self.tv_mode, window.viewport_size()) => Home,
                         Welcome => Welcome,
                         _ => Playing,
                     });
@@ -198,9 +220,14 @@ impl Player {
                 cx.open_url("https://developer.spotify.com/personal/documentation/soloist")
             }
             Choice::Dim => self.dim = !self.dim,
+            Choice::TvMode => {
+                self.tv_mode = !self.tv_mode;
+                self.preference_error = preferences::save_tv_mode(self.tv_mode).is_err();
+                self.ensure_tv_size(window);
+            }
             Choice::Fullscreen => window.toggle_fullscreen(),
             Choice::Compact => {
-                if !window.is_fullscreen() {
+                if !self.tv_mode && !window.is_fullscreen() {
                     self.navigate(Playing);
                     let current = window.viewport_size();
                     window.resize(if current.width < px(540.) || current.height < px(264.) {
@@ -301,6 +328,18 @@ impl Player {
         {
             self.keyboard_focus = true;
         }
+        if self.keyboard_focus
+            && (key == "space" || selects(key))
+            && matches!(
+                self.choices.borrow().get(self.cursor),
+                Some((Choice::TvMode, _))
+            )
+        {
+            if !e.is_held {
+                self.choose(Choice::TvMode, w, cx);
+            }
+            return;
+        }
         if key == "v"
             && (k.modifiers.platform || k.modifiers.control)
             && matches!(self.screen, Screen::Key)
@@ -369,6 +408,34 @@ impl Player {
         }
     }
 
+    fn tv_checkbox(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let style = self.theme.style();
+        self.target(Choice::TvMode, cx)
+            .gap_2()
+            .px_3()
+            .py_2()
+            .bg(rgb(style.surface))
+            .child(
+                row()
+                    .justify_center()
+                    .size(rems(1.35))
+                    .rounded_sm()
+                    .border_2()
+                    .border_color(rgb(style.active))
+                    .when(self.tv_mode, |d| {
+                        d.bg(rgb(style.active))
+                            .text_color(rgb(style.surface))
+                            .child(
+                                text(17.)
+                                    .font_family("Manrope")
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("✓"),
+                            )
+                    }),
+            )
+            .child(text(17.).child("TV mode"))
+    }
+
     fn welcome(&self, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (x, y, width) = match t {
@@ -404,12 +471,23 @@ impl Player {
                             .child("High fidelity. Low overhead."),
                     )
                     .child(
-                        row().child(
-                            self.primary("Get Started", Choice::Go(Appearance), cx)
-                                .w(px((w * 0.18).max(145.)))
-                                .min_h(px(h * 0.085)),
-                        ),
-                    ),
+                        row()
+                            .gap_3()
+                            .when(w < 550., |d| d.flex_col().items_start())
+                            .child(
+                                self.primary("Get Started", Choice::Go(Appearance), cx)
+                                    .w(px((w * 0.18).max(145.)))
+                                    .min_h(px(h * 0.085)),
+                            )
+                            .child(self.tv_checkbox(cx)),
+                    )
+                    .when(self.preference_error, |d| {
+                        d.child(
+                            text(16.)
+                                .bg(rgb(t.style().surface))
+                                .child("Settings could not be saved."),
+                        )
+                    }),
             )
     }
 
@@ -629,7 +707,11 @@ impl Player {
                     for (n, step) in [
                         (
                             "01",
-                            "Scan the code or select Get API key to open the Soloist dashboard.",
+                            if self.tv_mode {
+                                "Scan the code with your phone to open the Soloist dashboard."
+                            } else {
+                                "Scan the code or select Get API key to open the Soloist dashboard."
+                            },
                         ),
                         (
                             "02",
@@ -656,7 +738,9 @@ impl Player {
                     }
                     actions = actions
                         .child(self.primary("Paste key", Choice::Request(Action::Paste), cx))
-                        .child(button("Get API key ↗", Action::Dashboard, cx))
+                        .when(!self.tv_mode, |d| {
+                            d.child(button("Get API key ↗", Action::Dashboard, cx))
+                        })
                         .child(button("Use saved key", Action::Start, cx));
                 }
                 if t == Vintage {
@@ -893,32 +977,38 @@ impl Player {
                 "Audio"
             }
             Display => {
-                content = content.child(
-                    row()
-                        .flex_wrap()
-                        .gap_3()
-                        .child(self.button(
-                            if window.is_fullscreen() {
-                                "Exit full screen"
-                            } else {
-                                "Full screen"
-                            },
-                            Choice::Fullscreen,
-                            cx,
-                        ))
-                        .child(self.button(
-                            if self.dim {
-                                "Dim after 10 min   ✓"
-                            } else {
-                                "Dim after 10 min"
-                            },
-                            Choice::Dim,
-                            cx,
-                        ))
-                        .when(s.is_some() && !window.is_fullscreen(), |d| {
-                            d.child(self.button("Mini player", Choice::Compact, cx))
-                        }),
-                );
+                let hint =
+                    "Turn off TV mode to use compact layouts, the mini player and browser links.";
+                content = content
+                    .child(row().child(self.tv_checkbox(cx)))
+                    .child(t.hint().child(hint))
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap_3()
+                            .child(self.button(
+                                if window.is_fullscreen() {
+                                    "Exit full screen"
+                                } else {
+                                    "Full screen"
+                                },
+                                Choice::Fullscreen,
+                                cx,
+                            ))
+                            .child(self.button(
+                                if self.dim {
+                                    "Dim after 10 min   ✓"
+                                } else {
+                                    "Dim after 10 min"
+                                },
+                                Choice::Dim,
+                                cx,
+                            ))
+                            .when(
+                                !self.tv_mode && s.is_some() && !window.is_fullscreen(),
+                                |d| d.child(self.button("Mini player", Choice::Compact, cx)),
+                            ),
+                    );
                 "Display"
             }
             Connection => {
@@ -952,7 +1042,7 @@ impl Player {
                     .child(t.hint().child("A native Hi-Fi interface for Spotify Connect. Built with Rust and GPUI for Apple Silicon macOS and x86-64 Linux."))
                     .child(text(22.).mt_3().child("Spotify Soloist"))
                     .child(t.hint().child("Spotify’s local receiver handles sign-in, streaming and audio output. Phonaris sends playback commands over a local WebSocket. Soloist requires Spotify Premium."))
-                    .child(row().child(self.button("Soloist documentation ↗",Choice::Docs,cx)));
+                    .when(!self.tv_mode, |d| d.child(row().child(self.button("Soloist documentation ↗",Choice::Docs,cx))));
                 "About"
             }
             _ => unreachable!(),
@@ -967,7 +1057,10 @@ impl Player {
                 d.child(div().flex_1()).child(t.brand())
             });
         self.deck(
-            col().gap_4().child(heading).child(content),
+            col()
+                .gap_4()
+                .when(self.page != Display || height >= 160., |d| d.child(heading))
+                .child(content),
             footer,
             width,
             height,
@@ -1007,7 +1100,7 @@ impl Render for Player {
                 p.last_input = std::time::Instant::now();
             }));
         let body = match (&self.screen, self.page) {
-            (Screen::Player(s), Playing) if width >= 840. && height >= 475. => {
+            (Screen::Player(s), Playing) if widescreen(self.tv_mode, size) => {
                 self.receiver(s, width, height, cx)
             }
             (Screen::Player(s), Playing) => self
@@ -1044,6 +1137,15 @@ impl Render for Player {
             |d| d.child(div().absolute().inset_0().bg(gpui::rgba(0x000000b0))),
         )
     }
+}
+
+#[test]
+fn desktop_layouts_require_tv_mode_to_be_off() {
+    for viewport in [size(px(360.), px(80.)), size(px(704.), px(264.))] {
+        assert!(widescreen(true, viewport));
+        assert!(!widescreen(false, viewport));
+    }
+    assert!(widescreen(false, size(px(840.), px(475.))));
 }
 
 #[test]

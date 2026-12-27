@@ -1,6 +1,6 @@
 use gpui::ParentElement;
 use gpui::{App, Div, FontWeight, Img, Styled, div, rgb};
-use std::{borrow::Cow, env, fs, path::PathBuf};
+use std::borrow::Cow;
 
 pub(crate) fn render_image(data: &[u8]) -> gpui::RenderImage {
     let (width, rest) = data.split_first_chunk::<4>().expect("artwork width");
@@ -135,15 +135,6 @@ impl Theme {
             .font_family(s.body)
     }
 
-    fn path() -> Option<PathBuf> {
-        if let Some(dir) = env::var_os("PHONARIS_DEMO") {
-            return Some(PathBuf::from(dir).join("theme"));
-        }
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(".config/phonaris/theme"))
-    }
     fn parse(value: &str) -> Self {
         Self::ALL
             .into_iter()
@@ -151,17 +142,10 @@ impl Theme {
             .unwrap_or_default()
     }
     pub fn load() -> Self {
-        Self::path()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .map(|s| Self::parse(&s))
-            .unwrap_or_default()
+        Self::parse(&crate::preferences::read("theme"))
     }
     pub fn save(self) -> std::io::Result<()> {
-        let path = Self::path().ok_or(std::io::ErrorKind::NotFound)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, self.name())
+        crate::preferences::write("theme", self.name())
     }
 }
 

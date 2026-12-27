@@ -23,20 +23,22 @@ Open the gear or press **S** for Settings. Display includes full screen and a se
 
 **Settings → Audio** controls receiver volume and displays the actual stream tier and lossless source bit depth when reported by [Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). To change quality, play a song in Spotify on your phone, open Devices, select Phonaris and tap **Change quality settings**. [Available options depend on the receiving device](https://support.spotify.com/us/article/lossless-audio-quality/). The demo reports Very high for Orbit and Lossless with a 24-bit source for Daybreak.
 
-Resize below 840 × 475 for the desktop player.
+**TV mode** is checked by default on the welcome screen. Change it there or under **Settings → Display**. Phonaris remembers the choice on this device. TV mode keeps the widescreen player, hides external browser links and disables the mini player and its **M** shortcut. QR login and **Paste key** are available in either mode.
+
+With TV mode off, resize below 840 × 475 for the desktop player.
 
 Contemporary Hi-Fi is the default. Choose Vintage or Millennium during setup, or press **T** in the player to reopen the same selector. Phonaris stores the choice in `~/.config/phonaris/theme`. Each demo uses its own temporary preference.
 
 Your theme applies to setup, Home, the queue, Settings and the player. The playhead advances locally at up to 15 Hz while playing and visible. Click the dial or scale to seek.
 
-**Space** toggles playback, **Q** opens the queue, **↑** and **↓** move focus, **Enter** plays the focused item, **Esc** returns to the player and **R** refreshes the snapshot. The index counts items in the queue window reported by Soloist. Press **M** to switch between the 360 × 80 mini player and the 704 × 264 desktop player.
+**Space** toggles playback, **Q** opens the queue, **↑** and **↓** move focus, **Enter** plays the focused item, **Esc** returns to the player and **R** refreshes the snapshot. The index counts items in the queue window reported by Soloist. With TV mode off, press **M** to switch between the 360 × 80 mini player and the 704 × 264 desktop player.
 
 See [design.md](design.md) for the visual specifications and [assets/fonts](assets/fonts/) for the bundled font licenses.
 
 ## Connect to Spotify Soloist
 
 1. Run `cargo run --locked`. Phonaris checks for an existing receiver. If the CLI is missing, choose **Install Soloist**. Phonaris uses curl and tar to download [Spotify’s official build](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) into `~/.local/share/phonaris/bin/soloist`. This copy takes precedence over PATH inside Phonaris.
-2. Scan the QR code or choose **Get API key** to open the [Soloist dashboard](https://developer.spotify.com/dashboard/soloist) with a Premium account. The QR code opens the dashboard and contains no credentials. Generate and copy your key to the device running Phonaris, then choose **Paste key** or press **Cmd/Ctrl+V** and **Save and start**. Soloist saves the key using `setup-api-key` over standard input. On later launches, Phonaris connects to a running receiver or tries the saved key automatically.
+2. Scan the QR code or, with TV mode off, choose **Get API key** to open the [Soloist dashboard](https://developer.spotify.com/dashboard/soloist) with a Premium account. The QR code opens the dashboard and contains no credentials. Generate and copy your key to the device running Phonaris, then choose **Paste key** or press **Cmd/Ctrl+V** and **Save and start**. Soloist saves the key using `setup-api-key` over standard input. On later launches, Phonaris connects to a running receiver or tries the saved key automatically.
 3. In Spotify on the same network, select **Phonaris** from the devices menu if prompted. Phonaris listens for login events while waiting for device selection. Saving a key alone does not confirm login.
 
 Phonaris starts its receiver with a loopback WebSocket and stops it when the window closes. An existing external receiver stays under your control. Start it with `soloist --device-name Phonaris --ws 127.0.0.1:0` using the default data directory. Stop it before changing the key. Playback and queue changes arrive over the persistent [Soloist WebSocket API](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). Use **R** to request a fresh snapshot.

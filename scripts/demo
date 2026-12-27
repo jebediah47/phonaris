@@ -12,7 +12,7 @@ cleanup() {
         kill "$receiver" 2>/dev/null || true
         wait "$receiver" 2>/dev/null || true
     fi
-    rm -f "$state/theme" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
+    rm -f "$state/theme" "$state/tv-mode" "$state/setup" "$state/key" "$state/pid" "$state/ws.addr" "$state/ws.port"
     rmdir "$state"
 }
 trap cleanup EXIT
