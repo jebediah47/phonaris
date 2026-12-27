@@ -21,7 +21,7 @@ Phonaris opens in the widescreen TV layout. Use the arrow keys or **Tab** to mov
 
 Open the gear or press **S** for Settings. Display includes full screen and a session-only dimmer. About describes Phonaris and Spotify Soloist.
 
-**Settings → Storage → Clear cache** removes the artwork cached by Phonaris. Covers use the highest available Soloist resolution. Phonaris reuses them for up to 24 hours and limits disk usage to 128 MiB.
+**Settings → Storage → Clear cache** removes the artwork cached by Phonaris. Cover requests start when the image enters the visible window. Covers use the highest available Soloist resolution. Phonaris reuses them for up to 24 hours and limits disk usage to 128 MiB.
 
 **Settings → Audio** controls receiver volume and displays the actual stream tier and lossless source bit depth when reported by [Soloist](https://developer.spotify.com/personal/documentation/soloist/reference/websocket-api). To change quality, play a song in Spotify on your phone, open Devices, select Phonaris and tap **Change quality settings**. [Available options depend on the receiving device](https://support.spotify.com/us/article/lossless-audio-quality/). The demo reports Very high for Orbit and Lossless with a 24-bit source for Daybreak.
 

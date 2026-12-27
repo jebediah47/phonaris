@@ -33,21 +33,56 @@ fn album(t: &Track) -> String {
         .unwrap_or_default()
 }
 
+fn cover_visible(
+    tile: Bounds<gpui::Pixels>,
+    mask: Bounds<gpui::Pixels>,
+    viewport: Bounds<gpui::Pixels>,
+) -> bool {
+    !tile.intersect(&mask).intersect(&viewport).is_empty()
+}
+
 impl Player {
-    fn cover(&self, t: &Track, side: f32) -> gpui::Img {
-        let img = if let Some(image) = t
+    fn cover(&self, t: &Track, side: f32, cx: &Context<Self>) -> Div {
+        let cover = t.cover.as_ref().and_then(|u| self.covers.get(u));
+        let image = match cover.and_then(artwork::Cover::image) {
+            Some(img) => gpui::img(img.clone()),
+            None => photo!("record"),
+        };
+        let tile = div()
+            .relative()
+            .size(px(side))
+            .flex_shrink_0()
+            .child(image.size_full().object_fit(ObjectFit::Cover));
+        let Some(url) = t
             .cover
             .as_ref()
-            .and_then(|u| self.covers.get(u))
-            .and_then(artwork::Cover::image)
-        {
-            gpui::img(image.clone())
-        } else if std::env::var_os("PHONARIS_DEMO").is_some() && t.album.is_some() {
-            photo!("soundings")
-        } else {
-            photo!("record")
+            .filter(|_| cover.is_none() && !self.clearing)
+        else {
+            return tile;
         };
-        img.size(px(side)).object_fit(ObjectFit::Cover)
+        let owner = cx.weak_entity();
+        let url = url.clone();
+        tile.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    if window.is_visible()
+                        && cover_visible(
+                            bounds,
+                            window.content_mask().bounds,
+                            window.visual_viewport_bounds(),
+                        )
+                    {
+                        cx.defer(move |cx| {
+                            let _ = owner.update(cx, |p, cx| p.request_cover(url, cx));
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
     }
     fn dial(&self, s: &Playback, side: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let ms = duration(s);
@@ -60,7 +95,7 @@ impl Player {
             .size(px(side))
             .flex_shrink_0()
             .child(div().absolute().size_full().child(ring))
-            .child(self.cover(&s.track, side * 0.62))
+            .child(self.cover(&s.track, side * 0.62, cx))
             .child(
                 row()
                     .absolute()
@@ -222,7 +257,7 @@ impl Player {
                     d.child(self.dial(s, (w * 0.32).min(h * 0.53), cx))
                 })
                 .when(t != Contemporary, |d| {
-                    d.child(self.cover(&s.track, (w * 0.24).min(h * 0.40)))
+                    d.child(self.cover(&s.track, (w * 0.24).min(h * 0.40), cx))
                 })
                 .child(
                     t.heading(&name, w * 0.28, 56. * u)
@@ -391,12 +426,12 @@ impl Player {
                         .child(t.label("Elapsed"))
                         .child(text(60. * u).child(time(elapsed(s)))),
                 )
-                .child(self.cover(&s.track, (h * 0.41).min(w * 0.25)))
+                .child(self.cover(&s.track, (h * 0.41).min(w * 0.25), cx))
         } else {
             row()
                 .h(relative(0.6))
                 .gap(px(82. * u))
-                .child(self.cover(&s.track, (h * 0.48).min(w * 0.29)))
+                .child(self.cover(&s.track, (h * 0.48).min(w * 0.29), cx))
                 .child(
                     col()
                         .flex_1()
@@ -510,7 +545,7 @@ impl Player {
                             .gap_2()
                             .p_1()
                             .when(big, |d| d.flex_col().items_start())
-                            .child(self.cover(track, if big { side } else { 46. * zoom }))
+                            .child(self.cover(track, if big { side } else { 46. * zoom }, cx))
                             .child(
                                 col()
                                     .w(px(if big {
@@ -653,5 +688,21 @@ impl Player {
             .when(w >= 760., |d| d.child(self.timeline(s, w * 0.24, cx)))
             .child(self.keys(s, 48. * zoom, cx));
         self.deck(body, footer, w, h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_visible_parts_of_a_cover_trigger_loading() {
+        let rect = |y, h| Bounds::new(gpui::point(px(0.), px(y)), size(px(86.), px(h)));
+        let viewport = rect(0., 80.);
+        let shelf = rect(10., 50.);
+        assert!(cover_visible(rect(59., 86.), shelf, viewport));
+        assert!(!cover_visible(rect(60., 86.), shelf, viewport));
+        assert!(!cover_visible(rect(-86., 86.), rect(-100., 200.), viewport));
+        assert!(!cover_visible(rect(0., 86.), rect(80., 50.), viewport));
     }
 }

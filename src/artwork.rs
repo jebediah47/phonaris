@@ -27,8 +27,12 @@ impl Cover {
         }
     }
 
-    fn should_retry(&self) -> bool {
-        matches!(self, Self::Failed(at) if at.elapsed() >= Duration::from_secs(60))
+    fn keep(&self, referenced: bool) -> bool {
+        match self {
+            Self::Loading => true,
+            Self::Ready(_) => referenced,
+            Self::Failed(at) => referenced && at.elapsed() < Duration::from_secs(60),
+        }
     }
 }
 
@@ -152,7 +156,14 @@ impl Cache {
             return Some(image);
         }
         let bytes = if std::env::var_os("PHONARIS_DEMO").is_some() {
-            include_bytes!("../assets/soundings.jpg").to_vec()
+            let art: &[u8] = match url.as_str().rsplit('/').next() {
+                Some("demo0" | "demo5") => include_bytes!("../assets/contemporary-device.jpg"),
+                Some("demo1" | "demo6") => include_bytes!("../assets/vintage-device.jpg"),
+                Some("demo2") => include_bytes!("../assets/millennium-device.jpg"),
+                Some("demo3") => include_bytes!("../assets/ready.jpg"),
+                _ => include_bytes!("../assets/soundings.jpg"),
+            };
+            art.to_vec()
         } else {
             url.download().await.ok()?
         };
@@ -193,53 +204,49 @@ impl Player {
         .detach();
     }
 
-    pub fn load_art(&mut self, cx: &mut Context<Self>) {
-        let Screen::Player(state) = &self.screen else {
-            self.drop_covers(cx);
-            return;
-        };
-        if self.clearing || !matches!(self.page, Page::Playing | Page::Home) {
-            return;
-        }
-        let visible = self
-            .recent
-            .iter()
-            .chain(self.library.items(&self.playlists))
-            .chain([&state.track])
-            .filter_map(|t| t.cover.as_ref());
+    pub fn retain_art(&mut self, cx: &mut Context<Self>) {
         self.covers.retain(|url, image| {
-            let keep = !image.should_retry() && visible.clone().any(|u| u == url);
+            let referenced = match &self.screen {
+                Screen::Player(state) => self
+                    .recent
+                    .iter()
+                    .chain(self.library.items(&self.playlists))
+                    .chain([&state.track])
+                    .any(|t| t.cover.as_ref() == Some(url)),
+                _ => false,
+            };
+            let keep = image.keep(referenced);
             if !keep && let Some(img) = image.image() {
                 cx.drop_image(img.clone(), None)
             }
             keep
         });
-        for url in visible {
-            if self.covers.contains_key(url) {
-                continue;
-            }
-            self.covers.insert(url.clone(), Cover::Loading);
-            let url = url.clone();
-            let renderer = cx.svg_renderer();
-            let cache = self.cache.clone();
-            cx.spawn(async move |this, cx| {
-                let source = url.clone();
-                let disk = cache.clone();
-                let result = cx
-                    .background_spawn(async move { disk.load(&source, renderer).await })
-                    .await;
-                let _ = this.update(cx, |p, cx| {
-                    if Arc::ptr_eq(&cache, &p.cache)
-                        && let Some(image) = p.covers.get_mut(&url)
-                    {
-                        *image = result
-                            .map_or_else(|| Cover::Failed(std::time::Instant::now()), Cover::Ready);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+    }
+
+    pub fn request_cover(&mut self, url: CoverUrl, cx: &mut Context<Self>) {
+        if self.clearing || !self.window_visible || self.covers.contains_key(&url) {
+            return;
         }
+        self.covers.insert(url.clone(), Cover::Loading);
+        let renderer = cx.svg_renderer();
+        let cache = self.cache.clone();
+        cx.spawn(async move |this, cx| {
+            let source = url.clone();
+            let disk = cache.clone();
+            let result = cx
+                .background_spawn(async move { disk.load(&source, renderer).await })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if Arc::ptr_eq(&cache, &p.cache)
+                    && let Some(image) = p.covers.get_mut(&url)
+                {
+                    *image = result
+                        .map_or_else(|| Cover::Failed(std::time::Instant::now()), Cover::Ready);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -247,11 +254,12 @@ impl Player {
 mod tests {
     use super::*;
     #[test]
-    fn failed_covers_retry_only_after_the_cooldown() {
+    fn page_changes_preserve_pending_requests_and_expire_failed_covers() {
         let now = std::time::Instant::now();
-        assert!(!Cover::Loading.should_retry());
-        assert!(!Cover::Failed(now).should_retry());
-        assert!(Cover::Failed(now - Duration::from_secs(61)).should_retry());
+        assert!(Cover::Loading.keep(false));
+        assert!(Cover::Failed(now).keep(true));
+        assert!(!Cover::Failed(now).keep(false));
+        assert!(!Cover::Failed(now - Duration::from_secs(61)).keep(true));
     }
 
     #[test]
