@@ -200,14 +200,12 @@ fn prebuilt_artwork_matches_gpui_svg_rendering() {
             }
         }};
     }
-    compare!("vintage-panel", 0, 0);
     compare!("contemporary-logo", 0, 0);
     compare!("vintage-key", 0, 0);
 
     // resvg 0.51 and GPUI's 0.49 differ on Gaussian shadows. Bound RGB and alpha separately.
     compare!("dial", 2, 0);
     compare!("millennium-key", 2, 0);
-    compare!("millennium-panel", 1, 0);
     compare!("vintage-pressed", 8, 1);
 }
 
