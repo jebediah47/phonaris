@@ -209,13 +209,16 @@ enum Event {
     CommandResult {
         command: Command,
     },
-    Error,
+    Error {
+        message: Option<String>,
+    },
     #[serde(other)]
     Other,
 }
 
 pub(super) struct Connection {
     stream: WebSocketStream<Async<TcpStream>>,
+    logged_in: bool,
     state: Option<Playback>,
     active_device: Option<String>,
 }
@@ -238,6 +241,7 @@ impl Connection {
             .map_err(|_| Error::Offline)?;
         Ok(Self {
             stream,
+            logged_in: false,
             state: None,
             active_device: None,
         })
@@ -270,29 +274,36 @@ impl Connection {
                     let event = serde_json::from_str(&text).map_err(|_| Error::InvalidResponse)?;
                     match &event {
                         Event::AuthState {
-                            logged_in: true,
+                            logged_in: false, ..
+                        } => {
+                            self.logged_in = false;
+                            self.state = None;
+                            self.active_device = None;
+                            return Err(Error::Rejected);
+                        }
+                        Event::AuthState {
                             is_active,
                             device_name,
+                            ..
+                        } => {
+                            self.logged_in = true;
+                            self.active_device = device_name.clone().filter(|_| *is_active);
                         }
-                        | Event::DeviceChanged {
+                        Event::DeviceChanged {
                             is_active,
                             device_name,
                         } => {
                             self.active_device = device_name.clone().filter(|_| *is_active);
                         }
+                        Event::Error { message }
+                            if message.as_deref() == Some("command requires authentication") =>
+                        {
+                            return Err(Error::Rejected);
+                        }
+                        Event::Error { .. } => return Err(Error::CommandFailed),
                         _ => {}
                     }
-                    return match event {
-                        Event::AuthState {
-                            logged_in: false, ..
-                        } => {
-                            self.state = None;
-                            self.active_device = None;
-                            Err(Error::Rejected)
-                        }
-                        Event::Error => Err(Error::CommandFailed),
-                        _ => Ok(event),
-                    };
+                    return Ok(event);
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 _ => return Err(Error::Offline),
@@ -368,13 +379,12 @@ impl Connection {
         fresh: bool,
     ) -> Result<Playback, Error> {
         if fresh {
-            while !matches!(
-                self.receive().await?,
-                Event::AuthState {
-                    logged_in: true,
-                    ..
-                }
-            ) {}
+            while !self.logged_in {
+                self.receive().await?;
+            }
+        }
+        if !self.logged_in {
+            return Err(Error::Rejected);
         }
         let request_state = !fresh || control.is_some();
         if let Some(control) = control {
@@ -409,7 +419,7 @@ mod tests {
     use async_tungstenite::tungstenite::accept;
     use futures_lite::future::block_on;
     use serde_json::{Value, json};
-    use std::{net::TcpListener, thread, time::Duration};
+    use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
 
     #[test]
     fn reads_quality_context_and_only_spotify_artwork() {
@@ -560,6 +570,7 @@ mod tests {
     fn one_connection_handles_commands_broadcasts_and_disconnect() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("loopback");
         let addr = listener.local_addr().expect("address");
+        let (pair, pairing) = mpsc::channel();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().expect("client");
             stream
@@ -584,7 +595,10 @@ mod tests {
                     )
                 };
             }
+            send!(json!({"type":"auth_state","logged_in":false}));
+            pairing.recv_timeout(Duration::from_secs(3)).expect("pair");
             send!(json!({"type":"auth_state","logged_in":true}));
+            expect_command!(json!({"type":"command","command":"get_state"}));
             send!(json!({"type":"playback_state","status":"playing"}));
             expect_command!(json!({"type":"command","command":"get_queue"}));
             send!(
@@ -612,11 +626,23 @@ mod tests {
                 send!(json!({"type":"command_result","command":"set_volume"}));
             }
             expect_command!(json!({"type":"command","command":"seek","position_ms":4000}));
+            send!(json!({"type":"auth_state","logged_in":false}));
+            send!(json!({"type":"error","message":"command requires authentication"}));
             socket.close(None).expect("close");
         });
         block_on(async {
             let mut client = Connection::open(addr).await.expect("connection");
-            let displayed = client.refresh(None, true).await.expect("login");
+            assert!(matches!(
+                client.refresh(None, true).await,
+                Err(Error::Rejected)
+            ));
+            assert!(matches!(
+                client.refresh(None, false).await,
+                Err(Error::Rejected)
+            ));
+            pair.send(()).expect("pair");
+            assert!(client.next_update().await.expect("auth state").is_none());
+            let displayed = client.refresh(None, false).await.expect("login");
             let selection = displayed.queue[0].play().expect("playable");
             client.next_update().await.expect("replacement queue");
             assert!(matches!(
@@ -652,8 +678,10 @@ mod tests {
             }
             assert!(matches!(
                 client.control(Control::Seek(PositionMs::new(4000))).await,
-                Err(Error::Offline)
+                Err(Error::Rejected)
             ));
+            assert!(matches!(client.next_update().await, Err(Error::Rejected)));
+            assert!(matches!(client.next_update().await, Err(Error::Offline)));
         });
         server.join().expect("server");
     }
