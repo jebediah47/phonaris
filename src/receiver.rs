@@ -482,7 +482,10 @@ impl Player {
                         .child(info),
                 )
                 .child(
+                    // Proportional clock digits must not resize the marquee on each tick.
                     col()
+                        .flex_none()
+                        .w(px(32. + 220. * u))
                         .gap_3()
                         .px_4()
                         .border_l_1()
