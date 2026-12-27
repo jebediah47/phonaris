@@ -1,0 +1,38 @@
+app-id: io.github.jebediah47.Phonaris
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: phonaris
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --persist=.config/phonaris
+  - --persist=.local/share/phonaris
+modules:
+  - name: phonaris
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/phonaris/cargo
+    build-commands:
+      - cargo build --release --frozen
+      - install -Dm755 target/release/phonaris /app/bin/phonaris
+      - install -Dm644 -t /app/share/applications packaging/io.github.jebediah47.Phonaris.desktop
+      - install -Dm644 packaging/Phonaris.png /app/share/icons/hicolor/512x512/apps/io.github.jebediah47.Phonaris.png
+      - install -Dm644 -t /app/share/licenses/phonaris assets/fonts/*-OFL.txt
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - target
+          - .flatpak-builder
+          - design.svg
+      - cargo-sources.json

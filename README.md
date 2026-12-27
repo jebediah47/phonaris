@@ -4,7 +4,16 @@
 
 Phonaris turns a Mac or Linux computer connected to a TV into a hi-fi receiver for Spotify. Pick a record on your phone, select your **Phonaris** receiver in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
 
-[Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Original design board](design.svg)
+[Install](#install) · [Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Original design board](design.svg)
+
+## Install
+
+Download your package from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest). For updates, download and install the new package.
+
+- **Apple Silicon Mac** — Open `Phonaris-arm64.dmg` and drag Phonaris to Applications. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch.
+- **x86-64 Linux** — With Flatpak installed, run `flatpak install --user ./Phonaris-x86_64.flatpak` in the download directory. Launch it from the applications menu or run `flatpak run io.github.jebediah47.Phonaris`. Use a Vulkan-capable driver and a desktop with PulseAudio or PipeWire's PulseAudio support.
+
+Open Phonaris and [connect Spotify](#connect-spotify). The Flatpak keeps its own receiver and settings inside the sandbox. Each installation downloads [Soloist from Spotify](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) separately. Soloist builds expire after 90 days.
 
 ## Choose your receiver
 
@@ -36,7 +45,7 @@ Run `./scripts/demo --artwork` to open Home and log artwork fetches and disk hit
 
 ## Connect Spotify
 
-1. Run `cargo run --locked` from the repository root. Phonaris connects to an existing Soloist receiver or guides you through setup. Choose **Install Soloist** if prompted.
+1. Open Phonaris or run `cargo run --locked` from the repository root for a source build. Phonaris connects to an existing Soloist receiver or guides you through setup. Choose **Install Soloist** if prompted.
 2. Scan the setup QR code and generate a Soloist key with your Spotify Premium account. On the computer running Phonaris, choose **Paste key**, then **Save and start**. [Soloist dashboard](https://developer.spotify.com/dashboard/soloist)
 3. Open Spotify on the same network, play a track, and choose the **Phonaris** device name shown during setup. The name includes a suffix unique to this installation. The player shows the current track and artwork.
 
@@ -90,3 +99,18 @@ Install the [demo prerequisites](#try-the-demo) for your platform, then run `./s
 - **Working on the receiver?** The [Soloist crate](crates/soloist/src/) handles receiver setup and WebSocket communication. Run `cargo test --locked -p soloist` to test it on its own.
 
 Before opening a pull request, run `./scripts/check` from the repository root. It checks formatting, runs Clippy and the workspace tests, and builds the app for your platform.
+
+### Packaging
+
+Push a `release/*` branch to build and verify both packages in [GitHub Actions](.github/workflows/release.yml). Pushing a version tag such as `v0.1` publishes both packages and `SHA256SUMS` to GitHub Releases after both jobs pass.
+
+On Apple Silicon, install `cargo install cargo-packager --locked --version 0.11.8` and run `cargo packager --release`. The app and DMG appear in `target/release`.
+
+On x86-64 Linux, use Flatpak, flatpak-builder, uv and the Flathub remote. From the repository root, run the workflow's **Generate offline Cargo sources** command, then build the bundle.
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --default-branch=stable \
+  --repo=target/repo target/flatpak packaging/io.github.jebediah47.Phonaris.yml
+flatpak build-bundle target/repo target/Phonaris-x86_64.flatpak \
+  io.github.jebediah47.Phonaris stable --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+```

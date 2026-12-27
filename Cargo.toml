@@ -20,6 +20,18 @@ version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
+[package.metadata.packager]
+product-name = "Phonaris"
+identifier = "io.github.jebediah47.Phonaris"
+category = "Music"
+formats = ["app", "dmg"]
+icons = ["packaging/Phonaris.png"]
+resources = ["assets/fonts/*-OFL.txt"]
+before-packaging-command = "cargo build --release --locked"
+
+[package.metadata.packager.macos]
+signing-identity = "-"
+
 [lints]
 workspace = true
 

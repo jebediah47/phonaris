@@ -340,6 +340,7 @@ fn main() {
         let bounds = Bounds::centered(None, dimensions, cx);
         cx.open_window(
             WindowOptions {
+                app_id: Some("io.github.jebediah47.Phonaris".into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(840.), px(475.))),
                 ..Default::default()

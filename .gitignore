@@ -1,4 +1,5 @@
 /target/
+/packaging/cargo-sources.json
 .DS_Store
 .env
 .env.*

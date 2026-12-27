@@ -1,0 +1,85 @@
+name: Release
+on:
+  push:
+    branches: ['release/*']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10
+      - name: Generate offline Cargo sources
+        run: |
+          uv run --script https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py Cargo.lock -o packaging/cargo-sources.json
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          manifest-path: packaging/io.github.jebediah47.Phonaris.yml
+          branch: stable
+          bundle: Phonaris-x86_64.flatpak
+          artifact-name: linux
+          cache: false
+      - name: Verify installed runtime
+        run: |
+          flatpak install -y --noninteractive ./Phonaris-x86_64.flatpak
+          flatpak run --command=sh io.github.jebediah47.Phonaris -ec '
+            command -v curl
+            command -v tar
+            test -x /app/bin/phonaris
+            ldd /app/bin/phonaris > /tmp/libs
+            if grep "not found" /tmp/libs; then exit 1; fi
+            test ! -e /app/bin/soloist
+          '
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-packager --locked --version 0.11.8
+      - run: cargo packager --release
+      - name: Verify app and disk image
+        run: |
+          codesign --verify --strict target/release/Phonaris.app
+          lipo -verify_arch arm64 target/release/Phonaris.app/Contents/MacOS/phonaris
+          mv target/release/Phonaris_*_aarch64.dmg Phonaris-arm64.dmg
+          hdiutil verify Phonaris-arm64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: Phonaris-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [flatpak, macos]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish both packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Phonaris-arm64.dmg Phonaris-x86_64.flatpak > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Phonaris $GITHUB_REF_NAME" --generate-notes \
+            --notes 'Linux x86-64 users can run `flatpak install --user ./Phonaris-x86_64.flatpak`. On Apple Silicon, open the DMG and drag Phonaris to Applications. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch.
+
+          On first launch choose **Install Soloist** to download it directly from [Spotify](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates). Use your own Spotify Premium account and Soloist key.' \
+            Phonaris-arm64.dmg Phonaris-x86_64.flatpak SHA256SUMS

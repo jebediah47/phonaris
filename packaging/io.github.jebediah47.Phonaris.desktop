@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Phonaris
+Comment=Use your computer as a hi-fi receiver for Spotify
+Exec=phonaris
+Icon=io.github.jebediah47.Phonaris
+Categories=AudioVideo;Audio;Music;Player;
+Terminal=false
