@@ -9,10 +9,19 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod cache;
 mod search;
+mod view;
+
 use search::Search;
 pub use search::SearchAction;
 
+const ROW_HEIGHT: f32 = 4.;
+
 const TRACK_FRESHNESS: Duration = Duration::from_secs(5 * 60);
+
+enum PlaybackStart {
+    Item { position: usize, uri: SpotifyUri },
+    Queue(Vec<SpotifyUri>),
+}
 
 enum Source {
     Playlist(Track),
@@ -46,6 +55,7 @@ pub struct PlaylistView {
 
 pub(crate) struct PlaylistTracks {
     items: Arc<Vec<PlaylistItem>>,
+    total_ms: Option<u64>,
     next: Option<usize>,
     loading: Option<gpui::Task<()>>,
     error: Option<&'static str>,
@@ -58,6 +68,7 @@ impl Default for PlaylistTracks {
     fn default() -> Self {
         Self {
             items: Arc::default(),
+            total_ms: None,
             next: Some(0),
             loading: None,
             error: None,
@@ -117,6 +128,13 @@ impl PlaylistTracks {
             Arc::make_mut(&mut self.items).extend(items);
         }
         self.next = next;
+        self.total_ms = if next.is_none() {
+            self.items.iter().try_fold(0u64, |sum, item| {
+                sum.checked_add(item.duration_ms?.into_inner())
+            })
+        } else {
+            None
+        };
     }
 }
 
@@ -302,9 +320,10 @@ impl Player {
                                 tracks.store_page(
                                     0,
                                     snapshot.items,
-                                    needs_refresh.then_some(0),
+                                    (!snapshot.complete).then_some(0),
                                     search,
                                 );
+                                tracks.next = needs_refresh.then_some(0);
                                 tracks.first_page_loaded = Instant::now().checked_sub(age);
                                 tracks.cached_complete = Some(snapshot.complete);
                                 if visible {
@@ -434,6 +453,13 @@ impl Player {
         }
     }
 
+    pub fn shuffle_playlist(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = &self.playlist_view {
+            let queue = spotify::shuffled_queue(&view.tracks(&self.library).items);
+            self.start_playlist_playback(PlaybackStart::Queue(queue), cx);
+        }
+    }
+
     fn play_playlist_item(
         &mut self,
         index: usize,
@@ -446,12 +472,7 @@ impl Player {
         let Some(view) = &mut self.playlist_view else {
             return;
         };
-        let tracks = if view.liked_songs() {
-            &self.library.liked_songs
-        } else {
-            &view.tracks
-        };
-        let playlist = view.source.uri().cloned();
+        let tracks = view.tracks(&self.library);
         let Some(item) = tracks.items.get(index) else {
             return;
         };
@@ -463,8 +484,34 @@ impl Player {
             cx.notify();
             return;
         };
+        let start = if view.liked_songs() {
+            PlaybackStart::Queue(spotify::liked_playback_queue(&tracks.items[index..]))
+        } else {
+            PlaybackStart::Item {
+                position: item.position,
+                uri,
+            }
+        };
+        self.start_playlist_playback(start, cx);
+    }
+
+    fn start_playlist_playback(&mut self, start: PlaybackStart, cx: &mut Context<Self>) {
+        if self.progress.is_some() {
+            return;
+        }
+        let Some(view) = &mut self.playlist_view else {
+            return;
+        };
+        let playlist = view.source.uri().cloned();
+        let first = match &start {
+            PlaybackStart::Item { uri, .. } => uri,
+            PlaybackStart::Queue(queue) => {
+                let Some(first) = queue.first() else { return };
+                first
+            }
+        };
         if std::env::var_os("PHONARIS_DEMO").is_some() {
-            let control = Control::QueueItem(uri);
+            let control = Control::QueueItem(first.clone());
             self.navigate(Page::Playing);
             self.request(Action::Control(control), cx);
             return;
@@ -484,12 +531,6 @@ impl Player {
             cx.notify();
             return;
         };
-        let position = item.position;
-        let liked_tracks = if playlist.is_none() {
-            spotify::liked_playback_queue(&tracks.items[index..])
-        } else {
-            Vec::new()
-        };
         let cached = self.library.access.clone();
         view.playback_error = None;
         self.progress = Some("Starting track…");
@@ -503,10 +544,14 @@ impl Player {
                             && matches!(&p.screen, Screen::Player(state) if state.active_device.as_ref() == Some(&device))
                     }).unwrap_or(false)
                 };
-                if let Some(playlist) = &playlist {
-                    spotify::start_playlist_item(&tokens.access, &device, playlist, position, &uri, receiver_still_active).await
-                } else {
-                    spotify::start_liked_songs(&tokens.access, &device, &liked_tracks, receiver_still_active).await
+                match start {
+                    PlaybackStart::Item { position, uri } => {
+                        let source = playlist.as_ref().ok_or(spotify::PLAYLIST_CHANGED)?;
+                        spotify::start_playlist_item(&tokens.access, &device, source, position, &uri, receiver_still_active).await
+                    }
+                    PlaybackStart::Queue(queue) => {
+                        spotify::start_queue(&tokens.access, &device, &queue, receiver_still_active).await
+                    }
                 }
             }
             .await;
@@ -559,7 +604,12 @@ impl Player {
         let len = view.len(tracks);
         if let Some(index) = view.focused_track {
             let next = match key {
-                "up" | "left" => index.checked_sub(1),
+                "left" => {
+                    view.focused_track = None;
+                    self.cursor = 1;
+                    return true;
+                }
+                "up" => index.checked_sub(1),
                 "down" | "right" | "tab" => (index + 1 < len).then_some(index + 1),
                 "return" | "enter" | "select" => {
                     if let Some(source) = view.source_index(index, tracks) {
@@ -575,7 +625,7 @@ impl Player {
                 let state = list.0.borrow();
                 if let Some(size) = state.last_item_size {
                     let handle = &state.base_handle;
-                    let height = window.pixel_snap(window.rem_size() * 4.5);
+                    let height = window.pixel_snap(window.rem_size() * ROW_HEIGHT);
                     let top = height * next;
                     let bottom = top + height;
                     let y = handle.offset().y.min(-bottom + size.item.height).max(-top);
@@ -585,242 +635,24 @@ impl Player {
                     list.scroll_to_item(next, ScrollStrategy::Nearest);
                 }
             } else {
-                self.cursor = if matches!(key, "up" | "left") {
+                self.cursor = if key == "up" {
                     count.saturating_sub(1)
                 } else {
                     0
                 };
-                if let Some((_, anchor)) = self.choices.borrow().get(self.cursor) {
-                    anchor.scroll_to(window, cx);
-                }
             }
             return true;
         }
-        if len != 0 && self.cursor + 1 == count && matches!(key, "down" | "right" | "tab") {
+        let enter_list = matches!(self.choices.borrow().get(self.cursor),
+            Some((Choice::ShufflePlaylist, _)) if key == "right");
+        if len != 0
+            && (enter_list || (self.cursor + 1 == count && matches!(key, "down" | "right" | "tab")))
+        {
             view.focused_track = Some(0);
-            view.scroll_handle()
-                .scroll_to_item(0, ScrollStrategy::Nearest);
-            self.scroll.scroll_to_bottom();
+            self.motion.reset_playlist_scroll(view.scroll_handle());
             return true;
         }
         false
-    }
-
-    pub fn playlist_page(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
-        let Some(view) = &self.playlist_view else {
-            return div();
-        };
-        let tracks = view.tracks(&self.library);
-        let len = view.len(tracks);
-        let theme = self.theme;
-        let zoom = (width / 1152.).min(height / 648.).max(1.);
-        let owner = cx.weak_entity();
-        let list_id = if view.search.active() {
-            "playlist-search-results"
-        } else {
-            "playlist-tracks"
-        };
-        let list = uniform_list(list_id, len, move |range, _, app| {
-            let Some(entity) = owner.upgrade() else {
-                return Vec::new();
-            };
-            let player = entity.read(app);
-            range
-                .map(|index| player.playlist_row(index, zoom, owner.clone()))
-                .collect()
-        })
-        .track_scroll(view.scroll_handle())
-        .size_full();
-        let heading = match view.source.track() {
-            Some(playlist) => playlist
-                .title
-                .as_ref()
-                .map_or("Playlist", |name| name.as_str()),
-            None => "Liked Songs",
-        };
-        let status = view.playback_error.or(tracks.error).or_else(|| {
-            if self.playlist_playback.is_some() {
-                Some("Starting track…")
-            } else if tracks.loading.is_some() && tracks.cached_complete.is_some() {
-                Some(if view.liked_songs() {
-                    "Refreshing liked songs…"
-                } else {
-                    "Refreshing playlist tracks…"
-                })
-            } else if tracks.loading.is_some() {
-                Some(if !view.liked_songs() {
-                    "Loading playlist tracks…"
-                } else if tracks.items.is_empty() {
-                    "Loading liked songs…"
-                } else {
-                    "Loading more liked songs…"
-                })
-            } else if !view.search.active() && tracks.items.is_empty() {
-                Some(if view.liked_songs() {
-                    "You haven’t liked any songs yet."
-                } else {
-                    "This playlist is empty."
-                })
-            } else {
-                None
-            }
-        });
-        let controls = row()
-            .gap_3()
-            .flex_wrap()
-            .child(self.button("←  Home", Choice::Back, cx))
-            .when_some(view.source.track().and_then(Track::play), |d, play| {
-                d.child(self.button("Play playlist", Choice::Play(play), cx))
-            })
-            .when(view.liked_songs() && self.library.linked, |d| {
-                let available = tracks.items.iter().any(|item| item.uri.is_some());
-                d.child(
-                    self.button("Play liked songs", Choice::PlayLikedSongs, cx)
-                        .when(!available, |button| button.opacity(0.55).cursor_default()),
-                )
-            })
-            .when(view.search.editing, |d| {
-                d.child(self.button("Done", Choice::PlaylistSearch(SearchAction::Done), cx))
-            })
-            .when(!view.search.editing, |d| {
-                d.child(self.button("Search", Choice::PlaylistSearch(SearchAction::Edit), cx))
-            })
-            .when(view.search.editing || !view.search.query.is_empty(), |d| {
-                d.child(self.button(
-                    "Clear search",
-                    Choice::PlaylistSearch(SearchAction::Clear),
-                    cx,
-                ))
-            })
-            .when(
-                tracks.error.is_some() && tracks.next.is_some() && self.library.linked,
-                |d| d.child(self.button("Retry", Choice::RetryPlaylist, cx)),
-            )
-            .when(!self.library.linked, |d| {
-                d.child(self.button("Link library", Choice::Go(Page::Library), cx))
-            });
-        self.theme.base().size_full().child(
-            col()
-                .id("playlist-surface")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .px(px((width * 0.055).max(12.)))
-                .py_3()
-                .gap_2()
-                .child(controls)
-                .child(div().truncate().child(theme.heading(
-                    heading,
-                    width * 0.85,
-                    (width * 0.04).clamp(23., 54.),
-                )))
-                .when(view.search.editing || view.search.active(), |d| {
-                    d.child(self.playlist_search_field(&view.search))
-                })
-                .when(view.search.editing && self.on_screen_keyboard, |d| {
-                    d.child(self.playlist_keyboard(width, cx))
-                })
-                .when_some(status, |d, status| d.child(text(16.).child(status)))
-                .when(
-                    view.search.active() && len == 0 && tracks.next.is_none(),
-                    |d| d.child(text(16.).child("No tracks match your search.")),
-                )
-                .when(len != 0, |d| {
-                    d.child(
-                        div()
-                            .w_full()
-                            .h(px((height * 0.66).max(76.)))
-                            .flex_none()
-                            .overflow_hidden()
-                            .child(list),
-                    )
-                }),
-        )
-    }
-
-    fn playlist_row(
-        &self,
-        index: usize,
-        zoom: f32,
-        owner: gpui::WeakEntity<Self>,
-    ) -> Stateful<Div> {
-        let Some(view) = &self.playlist_view else {
-            return div().id(("playlist-track", index));
-        };
-        let tracks = view.tracks(&self.library);
-        let Some(source) = view.source_index(index, tracks) else {
-            return div().id(("playlist-track", index));
-        };
-        let item = &tracks.items[source];
-        let style = self.theme.style();
-        let label = |value: Option<&str>, fallback| value.unwrap_or(fallback).to_owned();
-        let row_id = item
-            .uri
-            .as_ref()
-            .map_or("playlist-track", |uri| uri.as_str());
-        row()
-            .id((gpui::SharedString::from(row_id), item.position))
-            .h(gpui::rems(4.5))
-            .w_full()
-            .gap_3()
-            .px_2()
-            .border_b_1()
-            .border_color(rgb(self.theme.divider()))
-            .bg(rgb(self.theme.selection()).opacity(self.motion.highlight(Focus::Track(index))))
-            .child(
-                text(17.)
-                    .w(px(42.))
-                    .flex_shrink_0()
-                    .text_color(rgb(style.secondary))
-                    .child((item.position + 1).to_string()),
-            )
-            .child(self.cover(item.cover.as_ref(), 48. * zoom, owner.clone()))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        text(21.)
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(label(
-                                item.title.as_deref().map(String::as_str),
-                                if item.uri.is_some() {
-                                    "Untitled track"
-                                } else {
-                                    "Unavailable track"
-                                },
-                            )),
-                    )
-                    .child(
-                        text(17.)
-                            .truncate()
-                            .text_color(rgb(style.secondary))
-                            .child(label(
-                                item.artist.as_deref().map(String::as_str),
-                                "Unknown artist",
-                            )),
-                    ),
-            )
-            .child(
-                text(17.)
-                    .w(gpui::relative(0.27))
-                    .truncate()
-                    .text_color(rgb(style.secondary))
-                    .child(label(
-                        item.album.as_deref().map(String::as_str),
-                        "Unknown album",
-                    )),
-            )
-            .when_some(item.uri.clone(), |d, uri| {
-                d.cursor_pointer()
-                    .hover(|d| d.bg(rgb(self.theme.selection())))
-                    .on_click(move |_, _, cx| {
-                        let _ =
-                            owner.update(cx, |p, cx| p.play_playlist_item(source, Some(&uri), cx));
-                    })
-            })
     }
 }
 

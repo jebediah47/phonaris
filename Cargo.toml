@@ -39,6 +39,7 @@ gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "w
 soloist = { path = "crates/soloist" }
 async-channel = "2.5.0"
 futures-lite = "2.7.0"
+fastrand = "2.5.0"
 unicase = "2.10.0"
 unicode-segmentation = "1.14.0"
 
