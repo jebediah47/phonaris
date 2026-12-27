@@ -245,25 +245,26 @@ impl Player {
         };
         let height = if vintage { 197. } else { 187. };
         let duration = state.track.duration_ms.map(DurationMs::into_inner);
-        let progress = elapsed.zip(duration).map(|(a, b)| a as f32 / b as f32);
         let inset = if vintage { 56. } else { 28. };
         let scale_width = width - 2. * inset - if digital { 82. } else { 0. };
-        let scale = scale(self.theme, scale_width, duration, progress)
-            .id("Seek")
-            .when(digital, |d| d.w(px(scale_width)))
-            .when_some(duration, |d, ms| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(move |p, event: &ClickEvent, _, cx| {
-                        let ratio =
-                            ((f32::from(event.position().x) - inset) / scale_width).clamp(0., 1.);
-                        p.request(
-                            Action::Control(Control::Seek(PositionMs::new(
-                                (ratio * ms as f32) as u64,
-                            ))),
-                            cx,
-                        );
-                    }))
-            });
+        let scale = self.queue_focus.is_none().then(|| {
+            self.progress_view(state, Layout::Ruler, scale_width, cx)
+                .id("Seek")
+                .when(digital, |d| d.w(px(scale_width)))
+                .when_some(duration, |d, ms| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |p, event: &ClickEvent, _, cx| {
+                            let ratio = ((f32::from(event.position().x) - inset) / scale_width)
+                                .clamp(0., 1.);
+                            p.request(
+                                Action::Control(Control::Seek(PositionMs::new(
+                                    (ratio * ms as f32) as u64,
+                                ))),
+                                cx,
+                            );
+                        }))
+                })
+        });
         let track_number = format!("{:02} / {:02}", index + 1, state.queue.len() + 1);
         let counter = || {
             div()
@@ -365,7 +366,7 @@ impl Player {
                     } else {
                         103.
                     }))
-                    .child(scale),
+                    .children(scale),
             )
             .when(!vintage, |d| {
                 d.child(

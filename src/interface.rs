@@ -597,6 +597,7 @@ impl Render for Player {
         };
         window.set_rem_size(px(16. * zoom));
         self.choices.borrow_mut().clear();
+        self.bar.update(cx, |bar, _| bar.visible = false);
         let root = Theme::Contemporary
             .base()
             .size_full()

@@ -1,6 +1,6 @@
 use super::*;
-use display::{clock, display_title, scale, time};
-use gpui::{ClickEvent, Div, ObjectFit, PathBuilder, StyledImage, canvas, point, relative};
+use display::{clock, display_title, time};
+use gpui::{ClickEvent, Div, ObjectFit, StyledImage, relative};
 use interface::{Page::*, col, row, text};
 use soloist::{DurationMs, PositionMs};
 use theme::{Theme::*, artwork, photo};
@@ -10,11 +10,6 @@ fn duration(s: &Playback) -> Option<u64> {
 }
 fn elapsed(s: &Playback) -> Option<u64> {
     s.elapsed_ms().map(PositionMs::into_inner)
-}
-fn fraction(s: &Playback) -> Option<f32> {
-    elapsed(s)
-        .zip(duration(s))
-        .map(|(a, b)| a as f32 / b as f32)
 }
 fn title(t: &Track) -> String {
     t.title
@@ -51,52 +46,16 @@ impl Player {
         img.size(px(side)).object_fit(ObjectFit::Cover)
     }
     fn dial(&self, s: &Playback, side: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let progress = fraction(s).unwrap_or_default();
         let ms = duration(s);
-        let origin = std::rc::Rc::new(std::cell::Cell::new(point(px(0.), px(0.))));
-        let painted = origin.clone();
-        let ring = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let center = bounds.center();
-                painted.set(center);
-                for (start, end, color) in [
-                    (0, progress * 120.0, 0x96d9bd),
-                    ((progress * 120.).floor() as i32 + 1, 120., 0x65716e),
-                ] {
-                    let mut path = PathBuilder::stroke(px(1.3));
-                    for i in start..=end as i32 {
-                        let angle = (120. + i as f32 * 2.5).to_radians();
-                        let at = |r: f32| {
-                            center + point(px(angle.cos() * r * side), px(angle.sin() * r * side))
-                        };
-                        path.move_to(at(0.49));
-                        path.line_to(at(if i % 10 == 0 { 0.46 } else { 0.48 }));
-                    }
-                    if let Ok(p) = path.build() {
-                        window.paint_path(p, rgb(color))
-                    }
-                }
-                let a = (120. + 300. * progress).to_radians();
-                let mut path = PathBuilder::stroke(px(3.));
-                path.move_to(center + point(px(a.cos() * side * 0.43), px(a.sin() * side * 0.43)));
-                path.line_to(
-                    center + point(px(a.cos() * side * 0.495), px(a.sin() * side * 0.495)),
-                );
-                if let Ok(p) = path.build() {
-                    window.paint_path(p, rgb(0x96d9bd))
-                }
-            },
-        )
-        .size_full()
-        .absolute();
+        let ring = self.progress_view(s, Layout::Ring, side, cx);
+        let origin = self.bar.read(cx).center.clone();
         row()
             .id("dial")
             .relative()
             .justify_center()
             .size(px(side))
             .flex_shrink_0()
-            .child(ring)
+            .child(div().absolute().size_full().child(ring))
             .child(self.cover(&s.track, side * 0.62))
             .child(
                 row()
@@ -314,7 +273,8 @@ impl Player {
         }
         let inset = w * 0.06;
         let length = w - inset * 2. - if vintage { 56. } else { 95. };
-        let ruler = scale(t, length, duration(s), fraction(s))
+        let ruler = self
+            .progress_view(s, Layout::Ruler, length, cx)
             .id("tv-seek")
             .when_some(duration(s), |d, ms| {
                 d.cursor_pointer()
