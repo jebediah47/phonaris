@@ -8,12 +8,26 @@ Phonaris turns a Mac or Linux computer connected to a TV into a hi-fi receiver f
 
 ## Install
 
-Download your package from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest). For updates, download and install the new package.
+- **Apple Silicon Mac** — Download `Phonaris-arm64.dmg` from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest), open it and drag Phonaris to Applications. Download the new DMG when you want to update. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch.
+- **x86-64 Linux** — Open [Phonaris.flatpakref](https://jebediah47.github.io/phonaris/Phonaris.flatpakref) in a Flatpak-enabled software center or run the command below. Launch Phonaris from the applications menu and get new releases through your Flatpak updater or `flatpak update io.github.jebediah47.Phonaris`. Use a Vulkan-capable driver and a desktop with PulseAudio or PipeWire's PulseAudio support.
 
-- **Apple Silicon Mac** — Open `Phonaris-arm64.dmg` and drag Phonaris to Applications. This build is ad hoc signed and has not been notarized by Apple. Gatekeeper may block first launch.
-- **x86-64 Linux** — With Flatpak installed, run `flatpak install --user ./Phonaris-x86_64.flatpak` in the download directory. Launch it from the applications menu or run `flatpak run io.github.jebediah47.Phonaris`. Use a Vulkan-capable driver and a desktop with PulseAudio or PipeWire's PulseAudio support.
+```sh
+flatpak install --user --from https://jebediah47.github.io/phonaris/Phonaris.flatpakref
+```
+
+While the update feed is being set up, download `Phonaris-x86_64.flatpak` from [GitHub Releases](https://github.com/jebediah47/phonaris/releases/latest) and run `flatpak install --user ./Phonaris-x86_64.flatpak` in the download directory.
 
 Open Phonaris and [connect Spotify](#connect-spotify). The Flatpak keeps its own receiver and settings inside the sandbox. Each installation downloads [Soloist from Spotify](https://developer.spotify.com/personal/documentation/soloist/reference/downloads-and-updates) separately. Soloist builds expire after 90 days.
+
+### Switch an existing Flatpak install
+
+If you installed an older GitHub Releases bundle, quit Phonaris and reinstall it once from the update feed. Flatpak keeps your settings and Soloist setup for the same app ID.
+
+```sh
+flatpak install --user --reinstall --from https://jebediah47.github.io/phonaris/Phonaris.flatpakref
+```
+
+Use `--system` in place of `--user` if you originally installed Phonaris system-wide.
 
 ## Choose your receiver
 
@@ -106,7 +120,11 @@ Before opening a pull request, run `./scripts/check` from the repository root. I
 
 ### Packaging
 
-Push a `release/*` branch to build and verify both packages in [GitHub Actions](.github/workflows/release.yml). Pushing a version tag such as `v0.1` publishes both packages and `SHA256SUMS` to GitHub Releases after both jobs pass.
+Push a `release/*` branch to build and verify both packages in [GitHub Actions](.github/workflows/release.yml). A version tag such as `v0.1` deploys the signed Flatpak repository to GitHub Pages after both builds pass, then publishes the packages and `SHA256SUMS` to GitHub Releases.
+
+Before tagging the first release with Flatpak updates, set **Settings → Pages → Source** to **GitHub Actions**. If the `github-pages` environment restricts deployments, allow release tags matching `v*`. Set the Actions variable `FLATPAK_GPG_FINGERPRINT` to the full fingerprint of a dedicated Flatpak signing key, and the Actions secret `FLATPAK_GPG_KEY` to its ASCII-armored private key usable by unattended CI. Back up the key securely and reuse it across releases so existing installations can verify updates.
+
+The deployment refuses to replace the stable feed with an earlier version. To republish earlier code, tag it with a new version.
 
 On Apple Silicon, install `cargo install cargo-packager --locked --version 0.11.8` and run `cargo packager --release`. The app and DMG appear in `target/release`.
 
