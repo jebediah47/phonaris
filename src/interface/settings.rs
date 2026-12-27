@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{AnimationExt, SpringAnimation, SpringConfig};
 use soloist::{Quality, Volume};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -329,12 +330,17 @@ impl Player {
                     } else {
                         t.divider()
                     }))
-                    .when(enabled, |d| d.justify_end())
                     .child(
                         div()
                             .size(rems(0.86))
                             .rounded_full()
-                            .bg(rgb(t.style().surface)),
+                            .bg(rgb(t.style().surface))
+                            .relative()
+                            .with_spring(
+                                "thumb",
+                                SpringAnimation::new(SpringConfig::new(1024., 64., 1.)).to(enabled),
+                                |thumb, phase| thumb.left(rems(phase.interpolate(0., 1.14))),
+                            ),
                     ),
             );
         self.target(choice, cx)
