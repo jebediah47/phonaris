@@ -2,10 +2,14 @@ use crate::theme::{
     Theme::{self, *},
     artwork,
 };
-use gpui::{Div, FontWeight, ObjectFit, StyledImage, div, prelude::*, px, rgb};
+use gpui::{
+    Div, FontWeight, ObjectFit, Pixels, Point, StyledImage, div, point, prelude::*, px, rgb,
+};
 
 mod marquee;
-pub use marquee::TitleScroll;
+mod metadata;
+pub use marquee::{Marquee, MarqueeLine, MarqueeMotion};
+pub use metadata::MetadataSize;
 
 pub fn time(ms: Option<u64>) -> String {
     ms.map(|n| format!("{:02}:{:02}", n / 60000, n / 1000 % 60))
@@ -268,16 +272,30 @@ fn dot_matrix_title(title: &str, unit: f32) -> Div {
             .filter_map(glyph)
             .enumerate()
             .flat_map(|(i, cols)| {
-                cols.into_iter().enumerate().flat_map(move |(x, bits)| {
-                    (0..7).filter(move |y| bits & (1 << y) != 0).map(move |y| {
-                        div()
-                            .absolute()
-                            .left(px((i * 24 + x * 4) as f32 * unit))
-                            .top(px((6. + y as f32 * 4.) * unit))
-                            .size(px(3.6 * unit))
-                            .bg(rgb(0xc1e8ff))
-                    })
+                display_dots(cols, unit).map(move |dot| {
+                    div()
+                        .absolute()
+                        .left(px(i as f32 * 24. * unit) + dot.x)
+                        .top(dot.y)
+                        .size(px(3.6 * unit))
+                        .bg(rgb(0xc1e8ff))
                 })
             }),
     )
+}
+
+fn display_dots(columns: [u8; 5], unit: f32) -> impl Iterator<Item = Point<Pixels>> {
+    columns
+        .into_iter()
+        .enumerate()
+        .flat_map(move |(column, bits)| {
+            (0..7)
+                .filter(move |row| bits & (1 << row) != 0)
+                .map(move |row| {
+                    point(
+                        px(column as f32 * 4. * unit),
+                        px((6. + row as f32 * 4.) * unit),
+                    )
+                })
+        })
 }
