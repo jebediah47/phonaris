@@ -4,7 +4,7 @@
 
 Phonaris turns a Mac or Linux desktop into a hi-fi receiver for Spotify. Pick a record on your phone, select **Phonaris** in Spotify, and follow the playhead from across the room. The native player uses [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist).
 
-[Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Full design board](design.svg)
+[Try the demo](#try-the-demo) · [Connect Spotify](#connect-spotify) · [Player controls](#player-controls) · [Development](#development) · [Full design board](design.svg)
 
 ## Choose your receiver
 
@@ -65,3 +65,19 @@ Phonaris opens in widescreen TV mode. Use the arrow keys or **Tab** to move, **E
 | **M** | Switch between the compact and mini players with TV mode off |
 
 Open **Settings → Audio** to adjust receiver volume and see the stream quality Soloist reports. To change playback quality, select Phonaris in Spotify’s devices menu and choose **Change quality settings**.
+
+## Development
+
+Clone the repository and enter the Rust workspace.
+
+```sh
+git clone https://github.com/jebediah47/phonaris.git
+cd phonaris
+```
+
+Install the [demo prerequisites](#try-the-demo) for your platform, then run `./scripts/demo` to build and open a local player with sample tracks. Close the window and rerun the command after an edit to see your changes.
+
+- **Working on the player?** Start with [src/player.rs](src/player.rs) for the GPUI player view and [src/theme.rs](src/theme.rs) for the three hi-fi themes.
+- **Working on the receiver?** The [Soloist crate](crates/soloist/src/) handles receiver setup and WebSocket communication. Run `cargo test --locked -p soloist` to test it on its own.
+
+Before opening a pull request, run `./scripts/check` from the repository root. It checks formatting, runs Clippy and the workspace tests, and builds the app for your platform.
