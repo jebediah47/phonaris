@@ -9,8 +9,26 @@ mod search;
 use search::Search;
 pub use search::SearchAction;
 
+enum Source {
+    Playlist(Track),
+    LikedSongs,
+}
+
+impl Source {
+    fn track(&self) -> Option<&Track> {
+        match self {
+            Self::Playlist(track) => Some(track),
+            Self::LikedSongs => None,
+        }
+    }
+
+    fn uri(&self) -> Option<&soloist::SpotifyUri> {
+        self.track().and_then(Track::uri)
+    }
+}
+
 pub struct PlaylistView {
-    playlist: Track,
+    source: Source,
     home_cursor: usize,
     home_index: usize,
     home_scroll: Point<Pixels>,
@@ -51,20 +69,29 @@ impl PlaylistView {
 }
 
 impl Player {
-    pub fn open_playlist(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(playlist) = self.library.items(&self.playlists).get(index).cloned() else {
-            return;
+    pub fn open_playlist(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let source = if let Some(index) = index {
+            let Some(playlist) = self.library.items(&self.playlists).get(index).cloned() else {
+                return;
+            };
+            Source::Playlist(playlist)
+        } else {
+            Source::LikedSongs
         };
         let home_cursor = self
             .choices
             .borrow()
             .iter()
-            .position(|(choice, _)| matches!(choice, Choice::OpenPlaylist(i) if *i == index))
+            .position(|(choice, _)| match choice {
+                Choice::OpenPlaylist(i) => Some(*i) == index,
+                Choice::OpenLikedSongs => index.is_none(),
+                _ => false,
+            })
             .unwrap_or(self.cursor);
         self.playlist_view = Some(PlaylistView {
-            playlist,
+            source,
             home_cursor,
-            home_index: index,
+            home_index: index.map_or(0, |index| index + 1),
             home_scroll: self.scroll.offset(),
             items: Vec::new(),
             next: Some(0),
@@ -82,17 +109,22 @@ impl Player {
     pub fn close_playlist(&mut self) {
         let view = self.playlist_view.take();
         self.navigate(Page::Home);
-        if let Some(view) = view
-            && let Some(index) = self
-                .library
-                .items(&self.playlists)
-                .iter()
-                .position(|playlist| playlist.same_item(&view.playlist))
-        {
-            self.cursor = view.home_cursor.saturating_sub(view.home_index) + index;
-            self.scroll.set_offset(view.home_scroll);
-            self.playlist_scroll.scroll_to_item(index);
-            self.keyboard_focus = true;
+        if let Some(view) = view {
+            let index = match view.source {
+                Source::Playlist(playlist) => self
+                    .library
+                    .items(&self.playlists)
+                    .iter()
+                    .position(|track| track.same_item(&playlist))
+                    .map(|index| index + 1),
+                Source::LikedSongs => Some(0),
+            };
+            if let Some(index) = index {
+                self.cursor = view.home_cursor.saturating_sub(view.home_index) + index;
+                self.scroll.set_offset(view.home_scroll);
+                self.playlist_scroll.scroll_to_item(index);
+                self.keyboard_focus = true;
+            }
         }
     }
 
@@ -107,9 +139,7 @@ impl Player {
             view.error = Some("Link your Spotify library to browse tracks.");
             return;
         }
-        let Some(playlist) = view.playlist.uri().cloned() else {
-            return;
-        };
+        let playlist = view.source.uri().cloned();
         view.error = None;
         let demo = std::env::var_os("PHONARIS_DEMO").is_some();
         let cached = self.library.access.clone();
@@ -121,10 +151,14 @@ impl Player {
                     Some(library::access(cached, cx).await?)
                 };
                 loop {
-                    let (items, next) = if let Some(tokens) = &tokens {
-                        spotify::playlist_items(&tokens.access, &playlist, offset).await?
-                    } else {
-                        spotify::demo_items(offset)
+                    let (items, next) = match (&tokens, &playlist) {
+                        (Some(tokens), Some(playlist)) => {
+                            spotify::playlist_items(&tokens.access, playlist, offset).await?
+                        }
+                        (Some(tokens), None) => {
+                            spotify::liked_items(&tokens.access, offset).await?
+                        }
+                        (None, _) => spotify::demo_items(offset),
                     };
                     if owner
                         .update(cx, |p, cx| {
@@ -155,6 +189,15 @@ impl Player {
         }));
     }
 
+    pub fn play_liked_songs(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = &self.playlist_view
+            && matches!(view.source, Source::LikedSongs)
+            && let Some(index) = view.items.iter().position(|item| item.uri.is_some())
+        {
+            self.play_playlist_item(index, cx);
+        }
+    }
+
     fn play_playlist_item(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.progress.is_some() {
             return;
@@ -162,9 +205,7 @@ impl Player {
         let Some(view) = &mut self.playlist_view else {
             return;
         };
-        let Some(playlist) = view.playlist.uri().cloned() else {
-            return;
-        };
+        let playlist = view.source.uri().cloned();
         let Some(item) = view.items.get(index) else {
             return;
         };
@@ -195,29 +236,36 @@ impl Player {
             return;
         };
         let position = item.position;
+        let liked_tracks = if playlist.is_none() {
+            spotify::liked_playback_queue(&view.items[index..])
+        } else {
+            Vec::new()
+        };
         let cached = self.library.access.clone();
         view.playback_error = None;
         self.progress = Some("Starting track…");
         self.playlist_playback = Some(cx.spawn(async move |owner, cx| {
             let result = async {
                 let tokens = library::access(cached, cx).await?;
-                spotify::start_playlist_item(&tokens.access, &device, &playlist, position, &uri, || {
+                let receiver_still_active = || {
                     owner.update(cx, |p, _| {
                         p.library.linked
                             && p.page == Page::Playlist
                             && matches!(&p.screen, Screen::Player(state) if state.active_device.as_ref() == Some(&device))
                     }).unwrap_or(false)
-                }).await
+                };
+                if let Some(playlist) = &playlist {
+                    spotify::start_playlist_item(&tokens.access, &device, playlist, position, &uri, receiver_still_active).await
+                } else {
+                    spotify::start_liked_songs(&tokens.access, &device, &liked_tracks, receiver_still_active).await
+                }
             }
             .await;
             let _ = owner.update(cx, |p, cx| {
                 p.playlist_playback = None;
                 p.progress = None;
                 if p.page == Page::Playlist
-                    && p.playlist_view
-                        .as_ref()
-                        .and_then(|view| view.playlist.uri())
-                        == Some(&playlist)
+                    && p.playlist_view.as_ref().is_some_and(|view| view.source.uri() == playlist.as_ref())
                 {
                     match result {
                         Ok(()) => {
@@ -309,18 +357,24 @@ impl Player {
         })
         .track_scroll(view.scroll_handle())
         .size_full();
-        let heading = view
-            .playlist
-            .title
-            .as_ref()
-            .map_or("Playlist", |name| name.as_str());
+        let heading = match view.source.track() {
+            Some(playlist) => playlist
+                .title
+                .as_ref()
+                .map_or("Playlist", |name| name.as_str()),
+            None => "Liked Songs",
+        };
         let status = view.playback_error.or(view.error).or_else(|| {
             if self.playlist_playback.is_some() {
                 Some("Starting track…")
             } else if view.loading.is_some() {
                 Some("Loading playlist tracks…")
             } else if !view.search.active() && view.items.is_empty() {
-                Some("This playlist is empty.")
+                Some(if matches!(view.source, Source::LikedSongs) {
+                    "You haven’t liked any songs yet."
+                } else {
+                    "This playlist is empty."
+                })
             } else {
                 None
             }
@@ -329,9 +383,19 @@ impl Player {
             .gap_3()
             .flex_wrap()
             .child(self.button("←  Home", Choice::Back, cx))
-            .when_some(view.playlist.play(), |d, play| {
+            .when_some(view.source.track().and_then(Track::play), |d, play| {
                 d.child(self.button("Play playlist", Choice::Play(play), cx))
             })
+            .when(
+                matches!(view.source, Source::LikedSongs) && self.library.linked,
+                |d| {
+                    let available = view.items.iter().any(|item| item.uri.is_some());
+                    d.child(
+                        self.button("Play liked songs", Choice::PlayLikedSongs, cx)
+                            .when(!available, |button| button.opacity(0.55).cursor_default()),
+                    )
+                },
+            )
             .when(view.search.editing, |d| {
                 d.child(self.button("Done", Choice::PlaylistSearch(SearchAction::Done), cx))
             })

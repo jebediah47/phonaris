@@ -19,9 +19,11 @@ type Result<T> = std::result::Result<T, &'static str>;
 const NETWORK: &str = "Could not reach Spotify. Check your connection and retry.";
 const INVALID: &str = "Spotify returned an unexpected response.";
 const NOT_FOUND: &str = "Spotify could not find this item.";
+const FORBIDDEN: &str = "Check playlist access and your Spotify app’s allowed users.";
 pub const EXPIRED: &str = "Playlist access expired. Link your library again.";
 pub const LIMIT: usize = 5;
 const TRACK_LIMIT: usize = 50;
+const LIKED_PLAYBACK_LIMIT: usize = 50;
 
 pub struct Login {
     listener: TcpListener,
@@ -64,7 +66,7 @@ impl Login {
             ("response_type", "code"),
             ("client_id", &self.client),
             ("redirect_uri", &self.redirect),
-            ("scope", "playlist-read-private playlist-read-collaborative user-read-playback-state user-modify-playback-state"),
+            ("scope", "playlist-read-private playlist-read-collaborative user-library-read user-read-playback-state user-modify-playback-state"),
             ("state", &self.state),
             ("code_challenge_method", "S256"),
             ("code_challenge", &challenge),
@@ -171,7 +173,7 @@ async fn request(endpoint: &str, option: &str, input: &str) -> Result<Value> {
         "204" => Ok(Value::Null),
         "400" if json.contains("invalid_grant") => Err(EXPIRED),
         "400" | "401" => Err("Check your Spotify Client ID and registered redirect URI."),
-        "403" => Err("Check playlist access and your Spotify app’s allowed users."),
+        "403" => Err(FORBIDDEN),
         "404" => Err(NOT_FOUND),
         "429" => Err("Spotify is rate limiting requests. Try again later."),
         _ => Err(NETWORK),
@@ -342,6 +344,28 @@ pub async fn playlist_items(
     playlist_items_page(&data, offset)
 }
 
+pub async fn liked_items(
+    access: &str,
+    offset: usize,
+) -> Result<(Vec<PlaylistItem>, Option<usize>)> {
+    let endpoint =
+        format!("https://api.spotify.com/v1/me/tracks?limit={TRACK_LIMIT}&offset={offset}");
+    let data = request(
+        &endpoint,
+        "--header",
+        &format!("Authorization: Bearer {access}"),
+    )
+    .await
+    .map_err(|error| {
+        if error == FORBIDDEN {
+            "Relink your Spotify library to grant access to Liked Songs."
+        } else {
+            error
+        }
+    })?;
+    playlist_items_page(&data, offset)
+}
+
 async fn request_playlist_items(
     access: &str,
     playlist: &SpotifyUri,
@@ -402,6 +426,39 @@ pub async fn start_playlist_item(
     {
         return Err("The playlist changed. Open it again to refresh the track list.");
     }
+    let body = playlist_playback_body(playlist, position);
+    start_on_receiver(access, device, &body, receiver_still_active).await
+}
+
+pub async fn start_liked_songs(
+    access: &str,
+    device: &str,
+    tracks: &[SpotifyUri],
+    receiver_still_active: impl FnOnce() -> bool,
+) -> Result<()> {
+    let body = liked_playback_body(tracks);
+    start_on_receiver(access, device, &body, receiver_still_active).await
+}
+
+pub fn liked_playback_queue(items: &[PlaylistItem]) -> Vec<SpotifyUri> {
+    // shortcut: queue up to 50 loaded tracks until Spotify exposes a saved-tracks playback context.
+    items
+        .iter()
+        .filter_map(|item| item.uri.clone())
+        .take(LIKED_PLAYBACK_LIMIT)
+        .collect()
+}
+
+fn liked_playback_body(tracks: &[SpotifyUri]) -> Value {
+    serde_json::json!({"uris": tracks})
+}
+
+async fn start_on_receiver(
+    access: &str,
+    device: &str,
+    body: &Value,
+    receiver_still_active: impl FnOnce() -> bool,
+) -> Result<()> {
     let header = format!("Authorization: Bearer {access}");
     let devices = request(
         "https://api.spotify.com/v1/me/player/devices",
@@ -421,17 +478,16 @@ pub async fn start_playlist_item(
     let mut endpoint =
         Url::parse("https://api.spotify.com/v1/me/player/play").map_err(|_| INVALID)?;
     endpoint.query_pairs_mut().append_pair("device_id", id);
-    put_playlist_item(endpoint.as_str(), &header, playlist, position).await
-        .map_err(|_| "Could not start this track in its playlist. Check playback access or relink your library.")
+    put_playback(endpoint.as_str(), &header, body)
+        .await
+        .map_err(|_| "Could not start playback. Check playback access or relink your library.")
 }
 
-async fn put_playlist_item(
-    endpoint: &str,
-    header: &str,
-    playlist: &SpotifyUri,
-    position: usize,
-) -> Result<()> {
-    let body = serde_json::json!({"context_uri":playlist.as_str(),"offset":{"position":position}});
+fn playlist_playback_body(playlist: &SpotifyUri, position: usize) -> Value {
+    serde_json::json!({"context_uri":playlist.as_str(),"offset":{"position":position}})
+}
+
+async fn put_playback(endpoint: &str, header: &str, body: &Value) -> Result<()> {
     let config = format!(
         "request = PUT\nheader = {}\njson = {}\n",
         serde_json::json!(header),
@@ -522,6 +578,30 @@ mod tests {
     }
 
     #[test]
+    fn saved_tracks_keep_spotify_order_across_batches() {
+        let first = serde_json::json!({"next":"next","items":[
+            {"track":{"uri":"spotify:track:newest","name":"Newest"}},
+            {"track":{"uri":"spotify:track:next","name":"Next"}}
+        ]});
+        let last = serde_json::json!({"next":null,"items":[
+            {"track":{"uri":"spotify:track:older","name":"Older"}}
+        ]});
+        let (mut items, next) = playlist_items_page(&first, 0).expect("first saved tracks");
+        let (more, next) =
+            playlist_items_page(&last, next.expect("next offset")).expect("last saved tracks");
+        items.extend(more);
+        assert_eq!(
+            items.iter().map(|row| row.position).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(next, None);
+        assert_eq!(
+            items[2].uri.as_ref().expect("older track").as_str(),
+            "spotify:track:older"
+        );
+    }
+
+    #[test]
     fn starting_a_playlist_track_requires_one_matching_active_receiver() {
         let device = serde_json::json!({"id":"receiver","name":"Phonaris","is_active":true,"is_restricted":false});
         let mut response = serde_json::json!({"devices":[device.clone()]});
@@ -533,6 +613,34 @@ mod tests {
 
     #[test]
     fn sends_playlist_context_and_original_offset_in_a_put() {
+        let playlist = SpotifyUri::try_new("spotify:playlist:demo").expect("playlist URI");
+        assert_playback_put(
+            playlist_playback_body(&playlist, 52),
+            serde_json::json!({"context_uri":"spotify:playlist:demo","offset":{"position":52}}),
+        );
+    }
+
+    #[test]
+    fn sends_a_bounded_liked_songs_queue_in_saved_order() {
+        let saved: Vec<_> = (0..60)
+            .map(|index| {
+                playlist_item(
+                    &serde_json::json!({"track": {"uri":format!("spotify:track:saved{index}")}}),
+                    index,
+                )
+            })
+            .collect();
+        let tracks = liked_playback_queue(&saved[3..]);
+        let expected = (3..53)
+            .map(|index| format!("spotify:track:saved{index}"))
+            .collect::<Vec<_>>();
+        assert_playback_put(
+            liked_playback_body(&tracks),
+            serde_json::json!({"uris":expected}),
+        );
+    }
+
+    fn assert_playback_put(body: Value, expected: Value) {
         smol::block_on(async {
             let server = TcpListener::bind(("127.0.0.1", 0))
                 .await
@@ -541,7 +649,6 @@ mod tests {
                 "http://{}/me/player/play?device_id=receiver",
                 server.local_addr().expect("address")
             );
-            let playlist = SpotifyUri::try_new("spotify:playlist:demo").expect("playlist URI");
             let serve = async {
                 let (stream, _) = server.accept().await.expect("request");
                 let mut reader = BufReader::new(stream);
@@ -564,10 +671,7 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).await.expect("body");
                 let body: Value = serde_json::from_slice(&body).expect("playback JSON");
-                assert_eq!(
-                    body,
-                    serde_json::json!({"context_uri":"spotify:playlist:demo","offset":{"position":52}})
-                );
+                assert_eq!(body, expected);
                 reader
                     .get_mut()
                     .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
@@ -576,7 +680,7 @@ mod tests {
             };
             let exchange = future::zip(
                 serve,
-                put_playlist_item(&endpoint, "Authorization: Bearer synthetic", &playlist, 52),
+                put_playback(&endpoint, "Authorization: Bearer synthetic", &body),
             );
             let (_, result) = future::or(exchange, async {
                 Timer::after(Duration::from_secs(5)).await;

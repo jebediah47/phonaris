@@ -226,6 +226,15 @@ macro_rules! photo {
 pub(crate) use photo;
 
 impl Theme {
+    pub fn liked_songs(self) -> Img {
+        match self {
+            Contemporary => photo!("contemporary-liked-songs"),
+            Vintage => photo!("vintage-liked-songs"),
+            Millennium => photo!("millennium-liked-songs"),
+        }
+        .aspect_ratio(342. / 314.)
+    }
+
     pub fn preview(self) -> Img {
         match self {
             Contemporary => photo!("modern-preview"),

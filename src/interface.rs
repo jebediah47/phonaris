@@ -32,6 +32,8 @@ pub enum Choice {
     Dim,
     Play(Control),
     OpenPlaylist(usize),
+    OpenLikedSongs,
+    PlayLikedSongs,
     RetryPlaylist,
     PlaylistSearch(playlist::SearchAction),
     Dashboard,
@@ -237,7 +239,9 @@ impl Player {
                     self.request(Action::Control(c), cx);
                 }
             }
-            Choice::OpenPlaylist(index) => self.open_playlist(index, cx),
+            Choice::OpenPlaylist(index) => self.open_playlist(Some(index), cx),
+            Choice::OpenLikedSongs => self.open_playlist(None, cx),
+            Choice::PlayLikedSongs => self.play_liked_songs(cx),
             Choice::RetryPlaylist => self.load_playlist(cx),
             Choice::PlaylistSearch(action) => self.update_playlist_search(action),
             Choice::Queue => {
@@ -480,8 +484,10 @@ impl Player {
         if self.page != Playing {
             let choices = self.choices.borrow();
             let (choice, anchor) = &choices[self.cursor];
-            if let Choice::OpenPlaylist(index) = *choice {
-                self.playlist_scroll.scroll_to_item(index);
+            if matches!(choice, Choice::OpenLikedSongs) {
+                self.playlist_scroll.scroll_to_item(0);
+            } else if let Choice::OpenPlaylist(index) = *choice {
+                self.playlist_scroll.scroll_to_item(index + 1);
                 if index + 1 == self.library.items(&self.playlists).len()
                     && self.library.message.is_none()
                     && let Some(offset) = self.library.next_offset()
