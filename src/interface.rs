@@ -16,6 +16,7 @@ pub enum Page {
     Display,
     Connection,
     About,
+    Storage,
 }
 use Page::*;
 #[derive(Clone)]
@@ -28,6 +29,7 @@ pub enum Choice {
     Docs,
     Dim,
     Play(Control),
+    ClearCache,
     TvMode,
     Fullscreen,
     Compact,
@@ -151,6 +153,7 @@ impl Player {
     pub fn navigate(&mut self, page: Page) {
         self.scroll.set_offset(Default::default());
         self.page = page;
+        self.cache_message = None;
         self.queue_focus = None;
         self.cursor = if page == Playing {
             2
@@ -191,7 +194,7 @@ impl Player {
                             Welcome
                         }
                         Settings if !connected => Setup,
-                        Appearance | Audio | Display | Connection | About => Settings,
+                        Appearance | Audio | Display | Connection | About | Storage => Settings,
                         Playing if widescreen(self.tv_mode, window.viewport_size()) => Home,
                         Welcome => Welcome,
                         _ => Playing,
@@ -220,6 +223,7 @@ impl Player {
                 cx.open_url("https://developer.spotify.com/personal/documentation/soloist")
             }
             Choice::Dim => self.dim = !self.dim,
+            Choice::ClearCache => self.clear_cache(cx),
             Choice::TvMode => {
                 self.tv_mode = !self.tv_mode;
                 self.preference_error = preferences::save_tv_mode(self.tv_mode).is_err();
@@ -893,6 +897,7 @@ impl Player {
                         .into(),
                     ),
                     (Connection, "Connection", "Spotify connected".into()),
+                    (Storage, "Storage", "Artwork cache".into()),
                     (About, "About", "Phonaris & Soloist".into()),
                 ] {
                     if page == Connection && s.is_none() {
@@ -903,7 +908,7 @@ impl Player {
                         self.target(Choice::Go(page), cx)
                             .justify_between()
                             .px_4()
-                            .h(rems(3.625))
+                            .h(rems(3.05))
                             .border_b_1()
                             .when(!focused, |d| {
                                 d.border_color(gpui::transparent_black()).child(
@@ -1037,6 +1042,16 @@ impl Player {
                     );
                 "Connection"
             }
+            Storage => {
+                content = content
+                    .child(text(22.).child("Artwork cache"))
+                    .child(t.hint().child("Phonaris reuses covers for up to 24 hours and keeps up to 128 MB on disk."))
+                    .child(row().child(self.button("Clear cache", Choice::ClearCache, cx)))
+                    .child(t.hint().child(if self.clearing { "Clearing artwork…" } else {
+                        self.cache_message.unwrap_or("Covers download again as needed. Your music and settings stay unchanged.")
+                    }));
+                "Storage"
+            }
             About => {
                 content=content.child(t.brand()).child(text(22.).child(concat!("Phonaris   ",env!("CARGO_PKG_VERSION"))))
                     .child(t.hint().child("A native Hi-Fi interface for Spotify Connect. Built with Rust and GPUI for Apple Silicon macOS and x86-64 Linux."))
@@ -1078,6 +1093,7 @@ impl Render for Player {
             (width / 1152.).min(height / 648.).max(1.)
         };
         window.set_rem_size(px(16. * zoom));
+        self.load_art(cx);
         self.choices.borrow_mut().clear();
         self.bar.update(cx, |bar, _| bar.visible = false);
         let root = self
@@ -1114,7 +1130,7 @@ impl Render for Player {
                     (_, Appearance) => self.appearance(width, height, cx),
                     (Screen::Player(s), Home) => self.home(s, width, height, cx),
                     (Screen::Player(s), _) => self.settings(Some(s), width, window, cx),
-                    (Screen::Connect, Settings | About | Audio | Display) => {
+                    (Screen::Connect, Settings | About | Audio | Display | Storage) => {
                         self.settings(None, width, window, cx)
                     }
                     _ => self.setup(width, height, cx),

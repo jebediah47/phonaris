@@ -3795,12 +3795,16 @@ name = "phonaris"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "base64",
+ "dirs",
  "futures-lite",
  "gpui",
  "gpui_platform",
  "image",
  "resvg 0.51.0",
+ "sha2",
  "soloist",
+ "tempfile",
 ]
 
 [[package]]

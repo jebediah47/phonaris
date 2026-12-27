@@ -1,3 +1,4 @@
+mod artwork;
 mod display;
 mod interface;
 mod receiver;
@@ -61,6 +62,9 @@ struct Player {
     last_input: std::time::Instant,
     playlists: Vec<Track>,
     recent: Vec<Track>,
+    cache: Arc<artwork::Cache>,
+    clearing: bool,
+    cache_message: Option<&'static str>,
     covers: std::collections::HashMap<CoverUrl, Option<Arc<gpui::RenderImage>>>,
     requests: async_channel::Sender<(Action, Option<ApiKey>)>,
     screen: Screen,
@@ -202,7 +206,7 @@ impl Player {
                 if this
                     .update(cx, |player, cx| {
                         player.apply_update(requested, owned, result);
-                        player.load_art(cx);
+                        player.update_history();
                         player.refresh_progress(cx);
                         cx.notify();
                     })
@@ -269,11 +273,8 @@ impl Player {
         }
     }
 
-    fn load_art(&mut self, cx: &mut Context<Self>) {
+    fn update_history(&mut self) {
         let Screen::Player(state) = &self.screen else {
-            for image in self.covers.drain().filter_map(|(_, i)| i) {
-                cx.drop_image(image, None)
-            }
             return;
         };
         for (history, item) in [
@@ -285,51 +286,6 @@ impl Player {
                 history.insert(0, item.clone());
                 history.truncate(5);
             }
-        }
-        let visible = self
-            .recent
-            .iter()
-            .chain(&self.playlists)
-            .chain([&state.track])
-            .filter_map(|t| t.cover.as_ref());
-        self.covers.retain(|url, image| {
-            let keep = visible.clone().any(|u| u == url);
-            if !keep && let Some(img) = image.take() {
-                cx.drop_image(img, None)
-            }
-            keep
-        });
-        for url in visible {
-            if self.covers.contains_key(url) {
-                continue;
-            }
-            self.covers.insert(url.clone(), None);
-            let url = url.clone();
-            let renderer = cx.svg_renderer();
-            cx.spawn(async move |this, cx| {
-                let source = url.clone();
-                let result = cx
-                    .background_spawn(async move {
-                        let bytes = if std::env::var_os("PHONARIS_DEMO").is_some() {
-                            include_bytes!("../assets/soundings.jpg").to_vec()
-                        } else {
-                            source.download().await.ok()?
-                        };
-                        gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes)
-                            .to_image_data(renderer)
-                            .ok()
-                    })
-                    .await;
-                if let Some(decoded) = result {
-                    let _ = this.update(cx, |p, cx| {
-                        if let Some(image) = p.covers.get_mut(&url) {
-                            *image = Some(decoded);
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
         }
     }
 }
@@ -385,6 +341,9 @@ fn main() {
                         last_input: std::time::Instant::now(),
                         playlists: vec![],
                         recent: vec![],
+                        cache: Default::default(),
+                        clearing: false,
+                        cache_message: None,
                         covers: Default::default(),
                         requests,
                         screen: Screen::Checking,
