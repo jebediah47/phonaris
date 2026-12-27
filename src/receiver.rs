@@ -364,7 +364,7 @@ impl Player {
         let keys = self.keys(s, unit, cx);
         let settings = self
             .target(Choice::Go(Page::SETTINGS), cx)
-            .child(text((46. * u).max(25.)).child("⚙"));
+            .child(t.settings_icon((32. * u).max(22.)));
         let home = self
             .target(Choice::Go(Home), cx)
             .child(t.logo().w(px(340. * u)).h(px(63. * u)));
@@ -693,7 +693,7 @@ impl Player {
                     .child(t.logo().w(rems(10.)).h(rems(1.8)))
                     .child(
                         self.target(Choice::Go(Page::SETTINGS), cx)
-                            .child(text(28.).child("⚙")),
+                            .child(t.settings_icon(22.)),
                     ),
             )
             .child(

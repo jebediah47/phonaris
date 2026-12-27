@@ -522,8 +522,8 @@ impl Player {
         let Some(device) = self
             .receiver_name
             .as_ref()
-            .filter(|name| state.active_device.as_ref() == Some(name))
-            .cloned()
+            .and_then(|name| name.active(state.active_device.as_deref()))
+            .map(str::to_owned)
         else {
             view.playback_error = Some(
                 "Select the Phonaris receiver shown in Connection in Spotify Connect before choosing a track.",

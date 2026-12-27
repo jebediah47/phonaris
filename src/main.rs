@@ -61,7 +61,7 @@ struct Player {
     playlist_scroll: gpui::ScrollHandle,
     playlist_view: Option<playlist::PlaylistView>,
     playlist_playback: Option<gpui::Task<()>>,
-    receiver_name: Option<String>,
+    receiver_name: Option<preferences::ReceiverName>,
     theme: Theme,
     on_screen_keyboard: bool,
     queue_focus: Option<usize>,
@@ -352,7 +352,11 @@ fn main() {
                     window.focus(&focus, cx);
                     let (requests, receiver) = async_channel::bounded(1);
                     let receiver_name = preferences::receiver_name();
-                    Player::listen(receiver, receiver_name.clone(), cx);
+                    Player::listen(
+                        receiver,
+                        receiver_name.as_ref().map(|name| name.advertised.clone()),
+                        cx,
+                    );
                     let scroll = gpui::ScrollHandle::new();
                     let mut player = Player {
                         scroll,
