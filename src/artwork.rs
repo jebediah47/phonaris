@@ -271,6 +271,7 @@ impl Player {
             return;
         }
         self.covers.insert(url.clone(), Cover::Loading);
+        cx.notify();
         let renderer = cx.svg_renderer();
         let cache = self.cache.clone();
         cx.spawn(async move |this, cx| {
