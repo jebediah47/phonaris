@@ -6,7 +6,6 @@ pub(crate) struct NowPlaying {
     track: Option<SpotifyUri>,
     order: spotify::TrackOrder,
     lookup: Option<gpui::Task<()>>,
-    pub liked: Option<bool>,
     pub position: Option<(usize, usize)>,
 }
 
@@ -62,7 +61,6 @@ impl Player {
         now.track = track.cloned();
         now.lookup = None;
         now.position = now.order.position(track);
-        now.liked = None;
         let Some(track) = track else { return };
         if !self.library.linked {
             return;
@@ -80,27 +78,20 @@ impl Player {
             now.position = now.order.position(Some(track));
             return;
         }
+        let Some(source) = source
+            .filter(|_| !now.order.contains(Some(track)) && !now.order.complete())
+            .cloned()
+        else {
+            return;
+        };
         let Some(cached) = self.library.access.clone() else {
             return;
         };
-        let source = source
-            .filter(|_| !now.order.contains(Some(track)) && !now.order.complete())
-            .cloned();
-        let track = track.clone();
         now.lookup = Some(cx.spawn(async move |owner, cx| {
             let Ok(tokens) = access(Some(cached), cx).await else {
                 return;
             };
             let _ = owner.update(cx, |p, _| p.library.access = Some(tokens.clone()));
-            if track.starts_with("spotify:track:")
-                && let Ok(saved) = spotify::is_saved(&tokens.access, &track).await
-            {
-                let _ = owner.update(cx, |p, cx| {
-                    p.library.now.liked = Some(saved);
-                    cx.notify();
-                });
-            }
-            let Some(source) = source else { return };
             loop {
                 let Ok(offset) = owner.update(cx, |p, _| p.library.now.order.uris.len()) else {
                     return;
