@@ -351,19 +351,6 @@ pub async fn playlist_items(
     Ok((items, next, page_total(&data)))
 }
 
-pub async fn is_saved(access: &str, track: &SpotifyUri) -> Result<bool> {
-    let mut url =
-        Url::parse("https://api.spotify.com/v1/me/library/contains").map_err(|_| INVALID)?;
-    url.query_pairs_mut().append_pair("uris", track);
-    let response = request(
-        url.as_str(),
-        "--header",
-        &format!("Authorization: Bearer {access}"),
-    )
-    .await?;
-    response[0].as_bool().ok_or(INVALID)
-}
-
 pub async fn liked_items(
     access: &str,
     offset: usize,
